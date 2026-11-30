@@ -13,7 +13,6 @@ import pygame
 import config
 import utils
 from popups import (
-    card_scan,
     info,
     leaderboards,
     minigames,
@@ -86,12 +85,10 @@ def init(width, height, go_to_scene_callback):
     leaderboard_img = utils.load_img("buttons/btn_leaderboard.png", (_iw, _ih))
     info_img        = utils.load_img("buttons/btn_info.png",        (_iw, _ih))
     settings_img    = utils.load_img("buttons/btn_settings.png",    (_iw, _ih))
-    cardscan_img    = utils.load_img("buttons/cardscan.png",        (_iw, _ih))
 
-    cardscan_rect    = cardscan_img.get_rect(center=(icon_x, icon_top))
-    leaderboard_rect = leaderboard_img.get_rect(center=(icon_x, icon_top + _ih + icon_gap))
-    info_rect        = info_img.get_rect(center=(icon_x, icon_top + (_ih + icon_gap) * 2))
-    settings_rect    = settings_img.get_rect(center=(icon_x, icon_top + (_ih + icon_gap) * 3))
+    leaderboard_rect = leaderboard_img.get_rect(center=(icon_x, icon_top))
+    info_rect        = info_img.get_rect(center=(icon_x, icon_top + _ih + icon_gap))
+    settings_rect    = settings_img.get_rect(center=(icon_x, icon_top + (_ih + icon_gap) * 2))
 
     # Minigames button (right side, using btn_minigames with background removed)
     mg_raw = pygame.image.load(config.IMG_DIR + "buttons/btn_minigames_nobg.png").convert_alpha()
@@ -114,7 +111,6 @@ def init(width, height, go_to_scene_callback):
 
     main_menu_buttons = [
         {"img": play_img,        "rect": play_rect,        "hit_rect": play_hit_rect, "cb": _on_play, "pressed_at": 0},
-        {"img": cardscan_img,    "rect": cardscan_rect,    "hit_rect": cardscan_rect, "cb": _on_card_scan,   "pressed_at": 0},
         {"img": leaderboard_img, "rect": leaderboard_rect, "hit_rect": leaderboard_rect, "cb": _on_leaderboard, "pressed_at": 0},
         {"img": info_img,        "rect": info_rect,        "hit_rect": info_rect, "cb": _on_info,        "pressed_at": 0},
         {"img": settings_img,    "rect": settings_rect,    "hit_rect": settings_rect, "cb": _on_settings,    "pressed_at": 0},
@@ -131,7 +127,6 @@ def init(width, height, go_to_scene_callback):
     if _display_change_callback is not None:
         settings.set_display_callback(_display_change_callback)
     minigames.init(WIDTH, HEIGHT, _close_popup, _launch_minigame)
-    card_scan.init(WIDTH, HEIGHT, _close_popup)
     player_session.init(
         WIDTH,
         HEIGHT,
@@ -141,15 +136,11 @@ def init(width, height, go_to_scene_callback):
     )
     if active_popup == "settings":
         settings.open()
-    elif active_popup == "card_scan":
-        card_scan.open()
 
 
 # ── Popup open/close ─────────────────────────────────────────────────────────
 def _open_popup(name):
     global active_popup
-    if active_popup == "card_scan" and name != "card_scan":
-        card_scan.close()
     if active_popup == "settings" and name != "settings":
         settings.close()
     active_popup = name
@@ -157,8 +148,6 @@ def _open_popup(name):
 
 def _close_popup():
     global active_popup
-    if active_popup == "card_scan":
-        card_scan.close()
     if active_popup == "settings":
         settings.close()
     active_popup = None
@@ -191,9 +180,6 @@ def _on_info():          _open_popup("info")
 def _on_settings():
     settings.open()
     _open_popup("settings")
-def _on_card_scan():
-    card_scan.open()
-    _open_popup("card_scan")
 def _on_minigames():    _open_popup("minigames")
 def _on_close():        pygame.quit(); sys.exit()
 
@@ -260,8 +246,6 @@ def handle_tap(px, py):
         settings.handle_tap(px, py)
     elif active_popup == "minigames":
         minigames.handle_tap(px, py)
-    elif active_popup == "card_scan":
-        card_scan.handle_tap(px, py)
     elif active_popup == "story_start":
         player_session.handle_tap(px, py)
     else:
@@ -316,7 +300,5 @@ def draw(surf):
         settings.draw(surf)
     elif active_popup == "minigames":
         minigames.draw(surf)
-    elif active_popup == "card_scan":
-        card_scan.draw(surf)
     elif active_popup == "story_start":
         player_session.draw(surf)

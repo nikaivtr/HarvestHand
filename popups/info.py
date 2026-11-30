@@ -20,7 +20,6 @@ _GUIDE = (
     "For action challenges, follow the prompt and tap Scan Action Card when ready.",
     "Care meters appear when a chapter first needs that kind of plant care.",
     "Finish a chapter to save progress and add its points to your player total.",
-    "Open the Card Scan Tester from the main menu to preview a camera and test cards.",
 )
 
 

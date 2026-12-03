@@ -6,3 +6,4 @@ CardScanner-v13/card_model_card_plants_mean_centered_v13_experimental.json filte
 *.png filter=lfs diff=lfs merge=lfs -text
 *.PNG filter=lfs diff=lfs merge=lfs -text
 card_model_card_plants_mean_centered_v13_experimental.json filter=lfs diff=lfs merge=lfs -text
+deployment/app/models/card_model.json filter=lfs diff=lfs merge=lfs -text

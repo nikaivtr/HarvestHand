@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=HarvestHand
+Comment=Harvest Hand game
+Exec=@INSTALL_DIR@/launch.sh
+Path=@INSTALL_DIR@/app
+Icon=@INSTALL_DIR@/app/img/logos/hhlogo.png
+Terminal=false
+Categories=Game;
+StartupNotify=true

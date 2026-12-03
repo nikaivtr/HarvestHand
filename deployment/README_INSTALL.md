@@ -1,0 +1,108 @@
+# Install HarvestHand on Raspberry Pi
+
+This deployment bundle contains the playable game, its runtime assets, and the
+same v13 recognition model selected by the experimental Windows launcher. It
+does not contain training photos, research outputs, Git history, or development
+tools.
+
+## Requirements
+
+- Raspberry Pi running 64-bit Raspberry Pi OS / Debian 12 (Bookworm).
+- Python 3.11 and a desktop session.
+- At least **2 GiB free on the installation filesystem after copying this
+  package**. The installer checks this before using apt, copying the app, or
+  downloading Python packages. A Pi reporting about 1.1 GiB free will be
+  refused; free more space or expand the filesystem first.
+- Internet access for the initial installer to obtain ARM64 Python wheels from
+  PyPI and, if needed, `python3-venv` from apt. Normal gameplay does not require
+  internet.
+- A camera exposed to OpenCV as a video device for live card recognition.
+  Camera access is optional for navigating the menus, but required for scanning
+  cards. CSI-camera availability depends on the Pi camera stack and must be
+  checked on the actual device.
+
+## Install
+
+1. Copy the `deployment` directory to the Pi, for example to
+   `~/Downloads/HarvestHand-Pi`.
+2. Open a terminal in that copied directory and run:
+
+   ```bash
+   bash install.sh
+   ```
+
+3. If prompted, approve installation of the small system prerequisites with
+   `apt`. The installer creates a private Python environment, installs only
+   binary ARM64 wheels, verifies Pygame/OpenCV/ArUco and the bundled model, and
+   registers the desktop launcher.
+4. Open **HarvestHand** from the Applications menu or the desktop icon. The
+   game opens in its normal Pygame window; no terminal or manual venv
+   activation is needed for normal play.
+
+The application is installed in `~/.local/lib/harvesthand`. Player profiles
+and progress remain in `~/.local/share/harvesthand` (or the configured
+`XDG_DATA_HOME`) and are not overwritten by installation or removed by
+uninstallation.
+
+## Uninstall
+
+From this deployment directory, run:
+
+```bash
+bash uninstall.sh
+```
+
+The script asks for confirmation, removes only the application directory and
+its HarvestHand launchers, and preserves saved game data.
+
+## Runtime packages
+
+The private environment uses the pinned ARM64-compatible versions in
+`requirements-arm64.txt`. The OpenCV headless distribution is used because the
+game renders the camera preview with Pygame and does not use OpenCV's own
+window APIs. It retains OpenCV camera capture, image processing, and ArUco
+functionality.
+
+The installer forces the official PyPI index and binary-only installation so
+it does not accidentally select older Raspberry Pi system packages or attempt
+to compile OpenCV on the Pi.
+
+## Verification checklist
+
+The installer checks Python package imports, OpenCV ArUco availability, model
+loading, and model/preprocessing version compatibility. The following checks
+still need to be performed on the actual Pi; they are not claimed as tested by
+this Windows build:
+
+- Launch from the desktop menu and desktop icon; confirm the main menu renders.
+- Navigate chapters and minigames, then exit and relaunch.
+- Confirm settings, profiles, and chapter progress persist.
+- Confirm sound output and fullscreen/display behavior.
+- Connect the intended camera and verify that the OS exposes it as a video
+  device; complete one crop-card scan and one action-card scan.
+- Compare scan results against the same sample cards used on Windows.
+- Disconnect internet and confirm normal gameplay and local model loading.
+
+For a USB camera, check whether a device exists with:
+
+```bash
+ls -l /dev/video*
+```
+
+The camera module currently uses OpenCV `VideoCapture` with camera device 0.
+Some CSI-camera configurations do not expose a compatible V4L2 device by
+default; this bundle does not replace or reconfigure the camera stack.
+
+## Troubleshooting
+
+- **Installer says there is not enough space:** it stops before installing
+  packages or copying application files. Increase free space; do not bypass the
+  check on a nearly full root filesystem.
+- **Installer says no binary wheel is available:** it stops rather than trying
+  a source build. Confirm 64-bit Bookworm, Python 3.11, and network access to
+  PyPI.
+- **Camera unavailable:** check `/dev/video*`, camera permissions, and the
+  Raspberry Pi camera/V4L2 configuration. This does not indicate that the
+  bundled model is missing.
+- **Desktop icon does not launch on first click:** some desktop environments
+  require a one-time “Allow Launching” action for a copied desktop shortcut.

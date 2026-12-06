@@ -7,8 +7,9 @@ tools.
 
 ## Requirements
 
-- Raspberry Pi running 64-bit Raspberry Pi OS / Debian 12 (Bookworm).
-- Python 3.11 and a desktop session.
+- Raspberry Pi running 64-bit Raspberry Pi OS / Debian 12 (Bookworm) with
+  Python 3.11, or Raspberry Pi OS / Debian 13 (Trixie) with Python 3.13.
+- A desktop session.
 - At least **2 GiB free on the installation filesystem after copying this
   package**. The installer checks this before using apt, copying the app, or
   downloading Python packages. A Pi reporting about 1.1 GiB free will be
@@ -32,9 +33,10 @@ tools.
    ```
 
 3. If prompted, approve installation of the small system prerequisites with
-   `apt`. The installer creates a private Python environment, installs only
-   binary ARM64 wheels, verifies Pygame/OpenCV/ArUco and the bundled model, and
-   registers the desktop launcher.
+   `apt`, including any missing SDL display/audio backend libraries. The
+   installer creates a private Python environment, installs only binary ARM64
+   wheels, verifies Pygame/OpenCV/ArUco and the bundled model, and registers
+   the desktop launcher.
 4. Open **HarvestHand** from the Applications menu or the desktop icon. The
    game opens in its normal Pygame window; no terminal or manual venv
    activation is needed for normal play.
@@ -42,7 +44,9 @@ tools.
 The application is installed in `~/.local/lib/harvesthand`. Player profiles
 and progress remain in `~/.local/share/harvesthand` (or the configured
 `XDG_DATA_HOME`) and are not overwritten by installation or removed by
-uninstallation.
+uninstallation. Version 1.0.1 upgrades a recognized 1.0.0 installation in
+place and rebuilds its private Python environment for the detected OS/Python
+pair. Other installed versions must be uninstalled first.
 
 ## Uninstall
 
@@ -57,15 +61,32 @@ its HarvestHand launchers, and preserves saved game data.
 
 ## Runtime packages
 
-The private environment uses the pinned ARM64-compatible versions in
-`requirements-arm64.txt`. The OpenCV headless distribution is used because the
-game renders the camera preview with Pygame and does not use OpenCV's own
-window APIs. It retains OpenCV camera capture, image processing, and ArUco
-functionality.
+The installer selects a pinned ARM64 requirements file for the supported
+OS/Python pair: `requirements-arm64.txt` for Bookworm/Python 3.11 and
+`requirements-arm64-py313.txt` for Trixie/Python 3.13. The OpenCV headless
+distribution is used because the game renders the camera preview with Pygame
+and does not use OpenCV's own window APIs. It retains OpenCV camera capture,
+image processing, and ArUco functionality.
 
 The installer forces the official PyPI index and binary-only installation so
 it does not accidentally select older Raspberry Pi system packages or attempt
-to compile OpenCV on the Pi.
+to compile packages on the Pi. It checks for the native libraries used by
+OpenCV and SDL's ALSA, PipeWire, PulseAudio, Wayland, EGL/GL, DRM/GBM, and X11
+backends, and offers to install any missing packages with `apt`.
+
+## Verify and launch
+
+From a terminal in the desktop session, verify the installed package imports:
+
+```bash
+~/.local/lib/harvesthand/.venv/bin/python -c 'import pygame, numpy, cv2; print("pygame-ce", pygame.version.ver, "NumPy", numpy.__version__, "OpenCV", cv2.__version__, "ArUco", hasattr(cv2, "aruco"))'
+```
+
+Then launch the game:
+
+```bash
+~/.local/lib/harvesthand/launch.sh
+```
 
 ## Verification checklist
 
@@ -99,8 +120,8 @@ default; this bundle does not replace or reconfigure the camera stack.
   packages or copying application files. Increase free space; do not bypass the
   check on a nearly full root filesystem.
 - **Installer says no binary wheel is available:** it stops rather than trying
-  a source build. Confirm 64-bit Bookworm, Python 3.11, and network access to
-  PyPI.
+  a source build. Confirm a supported 64-bit Bookworm/Python 3.11 or
+  Trixie/Python 3.13 combination and network access to PyPI.
 - **Camera unavailable:** check `/dev/video*`, camera permissions, and the
   Raspberry Pi camera/V4L2 configuration. This does not indicate that the
   bundled model is missing.

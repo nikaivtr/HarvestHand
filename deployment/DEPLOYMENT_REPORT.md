@@ -35,24 +35,49 @@ The current project requirements are declared in
 The Python standard library supplies the other imported modules. No
 TensorFlow, PyTorch, or separate ML runtime is used.
 
-The target Raspberry Pi OS Bookworm environment uses Python 3.11. PyPI metadata
-was checked for ARM64 wheels compatible with CPython 3.11:
+The installer supports Raspberry Pi OS Bookworm with Python 3.11 and Raspberry
+Pi OS Trixie with Python 3.13. PyPI metadata was checked for ARM64 wheels
+compatible with each CPython version:
 
-- `pygame-ce 2.5.8`: manylinux2014 AArch64 wheel.
-- `numpy 2.0.0`: manylinux2014 AArch64 wheel.
-- `opencv-python-headless 4.10.0.84`: AArch64 manylinux wheel with the CPython
-  stable ABI.
+- Bookworm/Python 3.11 uses `requirements-arm64.txt`: `pygame-ce 2.5.8`,
+  `numpy 2.0.0`, and `opencv-python-headless 4.10.0.84`.
+- Trixie/Python 3.13 uses `requirements-arm64-py313.txt`: `pygame-ce 2.5.8`,
+  `numpy 2.1.3`, and `opencv-python-headless 4.10.0.84`.
+- Python 3.13 ARM64 wheels are available for Pygame and NumPy; OpenCV provides
+  an AArch64 `abi3` wheel.
 
-The deployment uses these pinned versions and forces the official PyPI index
-with binary wheels only. This avoids falling back to the older system packages
-reported on the Pi and prevents an unexpected OpenCV source build. The
-headless OpenCV wheel is appropriate because the game uses Pygame for display
-and does not call OpenCV window APIs; the recognition code still requires
+The installer selects the requirements file from the detected OS/Python pair
+and forces the official PyPI index with binary wheels only. This avoids
+falling back to system packages or attempting an unexpected OpenCV source
+build. The headless OpenCV wheel is appropriate because the game uses Pygame
+for display and does not call OpenCV window APIs; recognition still requires
 OpenCV camera capture and image-processing functions.
 
+The exact ARM64 wheels were downloaded and their ELF dependencies inspected.
+Pygame's wheel bundles SDL2, SDL_image, SDL_mixer, SDL_ttf, FreeType, and its
+codec/audio libraries. SDL can still dynamically load host audio and display
+backends, so the installer checks for ALSA, PipeWire, PulseAudio, Wayland,
+EGL/GL, DRM/GBM, DBus, udev, and X11 runtime packages. Trixie uses the
+`libasound2t64` and `libpipewire-0.3-0t64` package names; Bookworm uses the
+non-t64 names.
+
+The NumPy and OpenCV wheels bundle OpenBLAS and the OpenCV/FFmpeg libraries
+they use. Their remaining ELF dependencies are the base C runtime,
+`libgcc-s1`, `libstdc++6`, and `zlib1g`, which the installer also checks. No
+compiler or development headers are needed because the installer accepts
+binary wheels only. Optional OpenCL acceleration is not installed or required
+for the scanner.
+
+Deployment version 1.0.1 upgrades a recognized 1.0.0 installation in place.
+The installer records the OS/Python runtime target separately and only skips
+installation when that marker, the venv interpreter, and the launcher all
+match. An old or mismatched runtime gets a fresh staged venv; saved player data
+remains outside the installation directory.
+
 Wheel availability is metadata evidence, not proof of installation or runtime
-success on the target device. The Raspberry Pi installer will verify imports
-and key recognition APIs after installation.
+success on target hardware. The installer verifies imports and key recognition
+APIs after installation; camera, desktop, audio, and gameplay checks still
+need to be completed on each target Pi.
 
 ## Recognition pipeline and model
 

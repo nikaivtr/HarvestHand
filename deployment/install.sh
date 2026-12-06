@@ -3,10 +3,11 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_APP="$SCRIPT_DIR/app"
-REQUIREMENTS="$SCRIPT_DIR/requirements-arm64.txt"
+REQUIREMENTS=""
 INSTALL_DIR="${HOME:?Run this installer as a normal user}/.local/lib/harvesthand"
 APP_DIR="$INSTALL_DIR/app"
 VENV_DIR="$INSTALL_DIR/.venv"
+VENV_STAGING="$INSTALL_DIR/.venv.installing"
 VERSION="$(<"$SCRIPT_DIR/VERSION")"
 EXPECTED_MODEL_SHA256="A3BEAE02514A4DCF16C32C9425A80DC71E0B2E90F008B2626BFEBAE7E47D6238"
 MIN_FREE_KIB=2097152
@@ -33,7 +34,7 @@ write_desktop_entry() {
 
 [[ "$(id -u)" -ne 0 ]] || fail "Do not run with sudo. Run as the desktop user; the installer will request sudo only if system prerequisites are missing."
 [[ -d "$SOURCE_APP" && -f "$SOURCE_APP/main.py" ]] || fail "The package app/ directory is missing."
-[[ -f "$REQUIREMENTS" && -f "$SCRIPT_DIR/VERSION" ]] || fail "Package requirements or VERSION file is missing."
+[[ -f "$SCRIPT_DIR/VERSION" ]] || fail "Package VERSION file is missing."
 
 for required in "$SOURCE_APP/models/card_model.json" "$SOURCE_APP/cardscan/marker_ids.json" "$SOURCE_APP/cardscan/target_verification.json" "$SOURCE_APP/img/logos/hhlogo.png"; do
     [[ -f "$required" ]] || fail "Required runtime file is missing: $required"
@@ -46,7 +47,10 @@ actual_model_sha256="$(sha256sum "$SOURCE_APP/models/card_model.json" | awk '{pr
 [[ "$(dpkg --print-architecture)" == "arm64" ]] || fail "The OS package architecture is not arm64."
 [[ -r /etc/os-release ]] || fail "Cannot identify the operating system."
 . /etc/os-release
-[[ "${VERSION_CODENAME:-}" == "bookworm" ]] || fail "This package targets Raspberry Pi OS / Debian 12 Bookworm."
+case "${VERSION_CODENAME:-}" in
+    bookworm|trixie) ;;
+    *) fail "This package targets 64-bit Raspberry Pi OS / Debian 12 Bookworm or Debian 13 Trixie." ;;
+esac
 [[ -r /proc/device-tree/model ]] || fail "Cannot confirm this is a Raspberry Pi."
 pi_model="$(tr -d '\000' < /proc/device-tree/model)"
 [[ "$pi_model" == *"Raspberry Pi"* ]] || fail "This package targets Raspberry Pi hardware; detected: $pi_model."
@@ -58,15 +62,52 @@ if (( available_kib < MIN_FREE_KIB )); then
     fail "Only ${available_gib} GiB is free on the installation filesystem. At least 2.00 GiB is required; nothing has been installed."
 fi
 
+required_system_packages=(
+    python3-venv
+    libc6
+    libgcc-s1
+    libstdc++6
+    zlib1g
+    libdbus-1-3
+    libdecor-0-0
+    libdrm2
+    libegl1
+    libgbm1
+    libgl1
+    libgles1
+    libgles2
+    libopengl0
+    libpulse0
+    libsamplerate0
+    libudev1
+    libwayland-client0
+    libwayland-cursor0
+    libwayland-egl1
+    libx11-6
+    libxcursor1
+    libxext6
+    libxfixes3
+    libxi6
+    libxrandr2
+    libxss1
+    libxkbcommon0
+)
+case "$VERSION_CODENAME" in
+    bookworm) required_system_packages+=(libasound2 libpipewire-0.3-0) ;;
+    trixie) required_system_packages+=(libasound2t64 libpipewire-0.3-0t64) ;;
+esac
+
 missing_system_packages=()
 command -v python3 >/dev/null 2>&1 || missing_system_packages+=(python3)
-if ! dpkg-query -W -f='${db:Status-Abbrev}' python3-venv 2>/dev/null | grep -q '^ii'; then
-    missing_system_packages+=(python3-venv)
-fi
+for package in "${required_system_packages[@]}"; do
+    if ! dpkg-query -W -f='${db:Status-Abbrev}' "$package" 2>/dev/null | grep -q '^ii'; then
+        missing_system_packages+=("$package")
+    fi
+done
 
 if ((${#missing_system_packages[@]})); then
-    command -v sudo >/dev/null 2>&1 || fail "Missing system prerequisites (${missing_system_packages[*]}) and sudo is unavailable."
-    printf 'The installer needs these Raspberry Pi OS packages: %s\n' "${missing_system_packages[*]}"
+    command -v sudo >/dev/null 2>&1 || fail "Missing system prerequisites or runtime libraries (${missing_system_packages[*]}) and sudo is unavailable."
+    printf 'The installer needs these Raspberry Pi OS system packages: %s\n' "${missing_system_packages[*]}"
     read -r -p "Install them with apt? [y/N] " answer
     [[ "$answer" =~ ^[Yy]$ ]] || fail "System prerequisites were not installed."
     sudo apt-get update
@@ -74,18 +115,37 @@ if ((${#missing_system_packages[@]})); then
 fi
 
 python_minor="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
-[[ "$python_minor" == "3.11" ]] || fail "Python 3.11 is required for the verified Bookworm ARM64 wheels; found Python $python_minor."
+case "$VERSION_CODENAME:$python_minor" in
+    bookworm:3.11) REQUIREMENTS="$SCRIPT_DIR/requirements-arm64.txt" ;;
+    trixie:3.13) REQUIREMENTS="$SCRIPT_DIR/requirements-arm64-py313.txt" ;;
+    *) fail "Unsupported OS/Python combination: $VERSION_CODENAME with Python $python_minor. Supported: Bookworm/Python 3.11 or Trixie/Python 3.13." ;;
+esac
+[[ -f "$REQUIREMENTS" ]] || fail "Runtime requirements file is missing: $REQUIREMENTS"
+RUNTIME_TARGET="$VERSION_CODENAME:$python_minor"
 
+upgrade_existing=0
 if [[ -f "$INSTALL_DIR/.installed-version" ]]; then
     installed_version="$(<"$INSTALL_DIR/.installed-version")"
-    [[ "$installed_version" == "$VERSION" ]] || fail "Version $installed_version is already installed. Run uninstall.sh before installing a different package version."
-    [[ -x "$INSTALL_DIR/launch.sh" && -x "$VENV_DIR/bin/python" ]] || fail "The existing installation is incomplete; inspect it before reinstalling."
-    write_desktop_entry
-    printf 'HarvestHand %s is already installed; desktop entries were checked.\n' "$VERSION"
-    exit 0
+    installed_runtime=""
+    if [[ -f "$INSTALL_DIR/.runtime-target" ]]; then
+        installed_runtime="$(<"$INSTALL_DIR/.runtime-target")"
+    fi
+
+    if [[ "$installed_version" == "$VERSION" && "$installed_runtime" == "$RUNTIME_TARGET" \
+        && -x "$INSTALL_DIR/launch.sh" && -x "$VENV_DIR/bin/python" ]] \
+        && "$VENV_DIR/bin/python" -c 'import sys; raise SystemExit(sys.version_info[:2] != tuple(map(int, sys.argv[1].split("."))))' "$python_minor" >/dev/null 2>&1; then
+        write_desktop_entry
+        printf 'HarvestHand %s is already installed for %s; desktop entries were checked.\n' "$VERSION" "$RUNTIME_TARGET"
+        exit 0
+    fi
+
+    case "$installed_version:$VERSION" in
+        1.0.0:1.0.1|1.0.1:1.0.1) upgrade_existing=1 ;;
+        *) fail "Version $installed_version is already installed. This installer can upgrade 1.0.0 to $VERSION; uninstall other versions first." ;;
+    esac
 fi
 
-if [[ -e "$INSTALL_DIR" && ! -f "$INSTALL_DIR/.installing-version" ]]; then
+if [[ -e "$INSTALL_DIR" && ! -f "$INSTALL_DIR/.installing-version" && "$upgrade_existing" -ne 1 ]]; then
     fail "$INSTALL_DIR already exists but is not a recognized HarvestHand installation. No files were overwritten."
 fi
 
@@ -94,11 +154,12 @@ printf '%s\n' "$VERSION" > "$INSTALL_DIR/.installing-version"
 mkdir -p "$APP_DIR"
 cp -R "$SOURCE_APP/." "$APP_DIR/"
 
-if [[ ! -x "$VENV_DIR/bin/python" ]]; then
-    python3 -m venv "$VENV_DIR"
+if [[ -e "$VENV_STAGING" ]]; then
+    rm -rf -- "$VENV_STAGING"
 fi
+python3 -m venv "$VENV_STAGING"
 
-"$VENV_DIR/bin/python" -m pip install \
+"$VENV_STAGING/bin/python" -m pip install \
     --no-cache-dir \
     --only-binary=:all: \
     --index-url https://pypi.org/simple \
@@ -107,7 +168,7 @@ fi
 (
     cd "$APP_DIR"
     HARVESTHAND_CARD_MODEL="$APP_DIR/models/card_model.json" \
-        "$VENV_DIR/bin/python" -c '
+        "$VENV_STAGING/bin/python" -c '
 import cv2
 import numpy
 import pygame
@@ -125,6 +186,11 @@ print(f"Recognition model feature version {loaded['feature_version']}; classes {
 '
 )
 
+if [[ -e "$VENV_DIR" ]]; then
+    rm -rf -- "$VENV_DIR"
+fi
+mv "$VENV_STAGING" "$VENV_DIR"
+
 cat > "$INSTALL_DIR/launch.sh" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -136,6 +202,7 @@ exec "$INSTALL_DIR/.venv/bin/python" "$INSTALL_DIR/app/launch.py" "$@"
 LAUNCHER
 chmod +x "$INSTALL_DIR/launch.sh"
 
+printf '%s\n' "$RUNTIME_TARGET" > "$INSTALL_DIR/.runtime-target"
 printf '%s\n' "$VERSION" > "$INSTALL_DIR/.installed-version"
 rm -f -- "$INSTALL_DIR/.installing-version"
 write_desktop_entry

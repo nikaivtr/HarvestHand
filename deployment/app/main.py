@@ -1,10 +1,14 @@
+import os
 import sys
+
+os.environ["SDL_TOUCH_MOUSE_EVENTS"] = "0"
 
 import pygame
 
 import audio_manager
 import game_state
 import player_data
+from pointer_input import PointerEventGate
 from scenes import main_menu, level_select, story_mode, memory_game
 from minigames.ingredient_puzzle import scene as ingredient_puzzle
 from minigames import whack_a_pest
@@ -81,6 +85,7 @@ main_menu.set_display_change_callback(_apply_display_mode)
 # ── Single-touch lock ─────────────────────────────────────────────────────────
 active_finger = None
 skip_next_release = False
+pointer_event_gate = PointerEventGate()
 
 
 def _call(method, *args):
@@ -158,11 +163,15 @@ while True:
                 pygame.quit(); sys.exit()
 
         if event.type == pygame.FINGERDOWN:
+            px, py = int(event.x * WIDTH), int(event.y * HEIGHT)
+            if not pointer_event_gate.accept(
+                "finger", "down", (px, py), pygame.time.get_ticks()
+            ):
+                continue
             if active_finger is None:
                 active_finger = event.finger_id
-                _handle_tap(int(event.x * WIDTH), int(event.y * HEIGHT))
+                _handle_tap(px, py)
             else:
-                px, py = int(event.x * WIDTH), int(event.y * HEIGHT)
                 if score_prompt.active():
                     score_prompt.handle_tap(px, py)
                 elif not _try_chapter_exit_tap(px, py):
@@ -174,13 +183,27 @@ while True:
 
         if event.type == pygame.FINGERUP:
             if event.finger_id == active_finger:
+                px, py = int(event.x * WIDTH), int(event.y * HEIGHT)
+                if not pointer_event_gate.accept(
+                    "finger", "up", (px, py), pygame.time.get_ticks()
+                ):
+                    continue
                 if not skip_next_release:
-                    _handle_release(int(event.x * WIDTH), int(event.y * HEIGHT))
+                    _handle_release(px, py)
                 skip_next_release = False
                 active_finger = None
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if active_finger is None:
+            if (
+                active_finger is None
+                and pointer_event_gate.accept(
+                    "mouse",
+                    "down",
+                    event.pos,
+                    pygame.time.get_ticks(),
+                    generated_by_touch=bool(getattr(event, "touch", False)),
+                )
+            ):
                 _handle_tap(*event.pos)
 
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:
@@ -195,6 +218,14 @@ while True:
 
         if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
             if active_finger is None:
+                if not pointer_event_gate.accept(
+                    "mouse",
+                    "up",
+                    event.pos,
+                    pygame.time.get_ticks(),
+                    generated_by_touch=bool(getattr(event, "touch", False)),
+                ):
+                    continue
                 if not skip_next_release:
                     _handle_release(*event.pos)
                 skip_next_release = False

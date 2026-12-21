@@ -4,14 +4,18 @@ import pygame
 
 import player_data
 from cardscan import CameraError, CardScanner
+from popups import base
 
 
 _W = _H = 0
 _panel = None
 _preview_rect = None
 _close_rect = None
+_close_hit_rect = None
 _retry_rect = None
 _scanner = None
+_preview_frame = None
+_last_preview_ticks = 0
 _card_name = ""
 _question = ""
 _on_complete = None
@@ -30,7 +34,8 @@ _BORDER = (226, 205, 157)
 
 def init(width: int, height: int):
     global _W, _H, _panel, _preview_rect, _close_rect
-    global _retry_rect, _scanner, _pending_match_at
+    global _close_hit_rect, _retry_rect, _scanner
+    global _pending_match_at, _preview_frame, _last_preview_ticks
     if _scanner is not None:
         _scanner.cancel()
     _W, _H = width, height
@@ -53,11 +58,13 @@ def init(width: int, height: int):
         close_size,
         close_size,
     )
+    _close_hit_rect = pygame.Rect(0, 0, max(48, close_size), max(48, close_size))
+    _close_hit_rect.center = _close_rect.center
     _retry_rect = pygame.Rect(
         0,
         0,
         min(int(_panel.width * 0.38), max(150, int(_W * 0.24))),
-        max(42, int(_H * 0.065)),
+        max(48, int(_H * 0.065)),
     )
     _retry_rect.center = (
         _panel.centerx,
@@ -65,14 +72,16 @@ def init(width: int, height: int):
     )
     _scanner = CardScanner(confirm_frames=4)
     _pending_match_at = 0
+    _preview_frame = None
+    _last_preview_ticks = 0
 
 
 def open(card_name: str, question: str, on_complete=None, on_cancel=None,
          expected_card=None):
     global _card_name, _question, _on_complete, _on_cancel, _expected_card
     global _error, _status, _retry_enabled, _last_ticks, _pending_match_at
-    if _scanner is not None:
-        _scanner.cancel()
+    global _preview_frame, _last_preview_ticks
+    close()
     _card_name = card_name
     _question = question
     _on_complete = on_complete
@@ -83,6 +92,8 @@ def open(card_name: str, question: str, on_complete=None, on_cancel=None,
     _status = "Opening camera..."
     _last_ticks = pygame.time.get_ticks()
     _pending_match_at = 0
+    _preview_frame = None
+    _last_preview_ticks = 0
     _start_scan(expected_card=expected_card)
 
 
@@ -125,6 +136,10 @@ def _start_scan(expected_card=None):
 
 
 def close():
+    global _pending_match_at, _preview_frame, _last_preview_ticks
+    _pending_match_at = 0
+    _preview_frame = None
+    _last_preview_ticks = 0
     if _scanner is not None:
         _scanner.cancel()
 
@@ -139,7 +154,7 @@ def _cancel():
 
 
 def handle_tap(px: int, py: int) -> bool:
-    if _close_rect and _close_rect.collidepoint(px, py):
+    if _close_hit_rect and _close_hit_rect.collidepoint(px, py):
         _cancel()
     elif (
         _retry_enabled
@@ -223,11 +238,7 @@ def _update_scanner():
     elif result.status == result.WRONG:
         read = _scanner.last_read or {}
         marker_id = read.get("marker_id")
-        source = (
-            f"ArUco ID {marker_id}"
-            if marker_id is not None
-            else "image model"
-        )
+        source = f"ArUco ID {marker_id}" if marker_id is not None else "image model"
         _status = (
             f"Detected {result.card.replace('_', ' ').title()}; "
             f"{source} read; show the requested card."
@@ -237,6 +248,7 @@ def _update_scanner():
 
 
 def draw(surface: pygame.Surface):
+    global _preview_frame, _last_preview_ticks, _error, _status, _retry_enabled
     if _panel is None:
         return
     _update_scanner()
@@ -272,20 +284,30 @@ def draw(surface: pygame.Surface):
 
     pygame.draw.rect(surface, (8, 12, 12), _preview_rect, border_radius=10)
     pygame.draw.rect(surface, (116, 131, 105), _preview_rect, width=2, border_radius=10)
-    frame = _scanner.frame if _scanner is not None else None
+    now = pygame.time.get_ticks()
+    if _scanner is not None and _scanner.cam and now - _last_preview_ticks >= 33:
+        _last_preview_ticks = now
+        try:
+            frame = _scanner.cam.read_preview()
+            _preview_frame = (
+                base.fit_surface(
+                    frame,
+                    (_preview_rect.width - 8, _preview_rect.height - 8),
+                )
+                if frame is not None
+                else None
+            )
+        except CameraError as exc:
+            _error = str(exc)
+            _status = "Camera read failed. Check focus and connection, then retry."
+            _retry_enabled = True
+            close()
+            _preview_frame = None
+    frame = _preview_frame
     if frame is not None:
-        scale = min(
-            (_preview_rect.width - 8) / frame.get_width(),
-            (_preview_rect.height - 8) / frame.get_height(),
-        )
-        size = (
-            max(1, int(frame.get_width() * scale)),
-            max(1, int(frame.get_height() * scale)),
-        )
-        image = pygame.transform.smoothscale(frame, size)
-        image_rect = image.get_rect(center=_preview_rect.center)
-        surface.blit(image, image_rect)
-        guide_side = int(min(size) * 0.86)
+        image_rect = frame.get_rect(center=_preview_rect.center)
+        surface.blit(frame, image_rect)
+        guide_side = int(min(frame.get_size()) * 0.86)
         guide = pygame.Rect(0, 0, guide_side, guide_side)
         guide.center = image_rect.center
         pygame.draw.rect(surface, (125, 225, 130), guide, width=2, border_radius=6)

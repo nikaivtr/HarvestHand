@@ -77,11 +77,17 @@ OpenCV and SDL's ALSA, PipeWire, PulseAudio, Wayland, EGL/GL, DRM/GBM, and X11
 backends, and offers to install any missing packages with `apt`.
 
 The camera adapter requests 60 FPS and continuously captures in a background
-thread so the game can display the newest available frame without waiting on
-each camera read. The camera driver and selected resolution determine the
-actual frame rate; unsupported modes fall back to the device's negotiated rate.
-On Linux, camera discovery tries Picamera2 first when installed, then OpenCV
-video devices.
+thread. Recognition continues to use the original full-resolution scanner
+frames and synchronous update path. The UI preview reads a separate frame
+downscaled to at most 640×360, caches the fitted surface, and refreshes it at a
+30 FPS target.
+
+The camera driver and selected resolution determine the actual capture rate;
+unsupported modes fall back to the device's negotiated rate. On Linux, camera
+discovery tries Picamera2 first when installed, then OpenCV video devices.
+SDL touch-to-mouse synthesis is disabled, and remaining paired or rapid
+duplicate pointer events are filtered to prevent one tap from activating
+controls in both the current and newly opened panel.
 
 ## Verify and launch
 

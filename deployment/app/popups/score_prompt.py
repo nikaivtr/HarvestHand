@@ -84,14 +84,14 @@ def init(width, height):
     key_gap = 6
     rows = ("QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM")
     keyboard_y = max(
-        _panel.top + int(_panel.height * 0.47),
+        _panel.top + int(_panel.height * 0.44),
         _name_rect.bottom + max(6, int(_panel.height * 0.02)),
     )
     available_key_height = (
         name_button_y - keyboard_y - 4 * key_gap
     ) // 4
     key_height = min(
-        max(28, int(_panel.height * 0.075)),
+        max(36, int(_panel.height * 0.083)),
         max(1, available_key_height),
     )
     _keyboard_buttons = []

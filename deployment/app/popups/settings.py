@@ -11,13 +11,20 @@ _close_popup = None
 _display_change = None
 panel_rect = None
 close_btn_rect = None
+_close_hit_rect = None
 _slider_rects = {}
 _display_rect = None
+_display_hit_rect = None
 _camera_minus_rect = None
+_camera_minus_hit_rect = None
 _camera_plus_rect = None
+_camera_plus_hit_rect = None
 _camera_preview_rect = None
 _camera_retry_rect = None
+_camera_retry_hit_rect = None
 _camera = None
+_preview_frame = None
+_preview_ticks = 0
 _camera_error = ""
 _drag_control = None
 _status = ""
@@ -25,15 +32,18 @@ _settings_values = {}
 
 
 def init(width, height, close_popup_callback):
-    global WIDTH, HEIGHT, _close_popup, panel_rect, close_btn_rect
+    global WIDTH, HEIGHT, _close_popup, panel_rect, close_btn_rect, _close_hit_rect
     global _slider_rects, _display_rect, _camera_minus_rect, _camera_plus_rect
+    global _display_hit_rect, _camera_minus_hit_rect, _camera_plus_hit_rect
     global _settings_values, _camera_preview_rect, _camera_retry_rect
+    global _camera_retry_hit_rect
     close()
     WIDTH, HEIGHT = width, height
     _close_popup = close_popup_callback
     _settings_values = player_data.get_settings()
     panel_rect = base.make_panel_rect(WIDTH, HEIGHT, w_pct=0.86, h_pct=0.84)
     close_btn_rect = base.make_close_rect(panel_rect, WIDTH, HEIGHT)
+    _close_hit_rect = base.make_touch_rect(close_btn_rect)
     track_x = panel_rect.left + int(panel_rect.width * 0.39)
     track_w = int(panel_rect.width * 0.37)
     track_h = max(18, int(HEIGHT * 0.03))
@@ -48,6 +58,7 @@ def init(width, height, close_popup_callback):
     _display_rect = pygame.Rect(0, 0, button_w, button_h)
     _display_rect.center = (panel_rect.centerx,
                             panel_rect.top + int(panel_rect.height * 0.43))
+    _display_hit_rect = base.make_touch_rect(_display_rect)
     camera_y = panel_rect.top + int(panel_rect.height * 0.54)
     small_w = max(44, int(HEIGHT * 0.065))
     _camera_minus_rect = pygame.Rect(
@@ -62,6 +73,8 @@ def init(width, height, close_popup_callback):
         small_w,
         button_h,
     )
+    _camera_minus_hit_rect = base.make_touch_rect(_camera_minus_rect)
+    _camera_plus_hit_rect = base.make_touch_rect(_camera_plus_rect)
     preview_width = int(panel_rect.width * 0.48)
     preview_height = int(panel_rect.height * 0.24)
     _camera_preview_rect = pygame.Rect(
@@ -77,11 +90,12 @@ def init(width, height, close_popup_callback):
         _camera_preview_rect.centerx,
         _camera_preview_rect.centery,
     )
+    _camera_retry_hit_rect = base.make_touch_rect(_camera_retry_rect)
 
 
 def open():
     """Open the selected camera for the live Settings preview."""
-    global _camera, _camera_error
+    global _camera, _camera_error, _preview_frame, _preview_ticks
     close()
     try:
         _camera = open_camera(
@@ -96,13 +110,17 @@ def open():
     except CameraError as exc:
         _camera = None
         _camera_error = str(exc)
+    _preview_frame = None
+    _preview_ticks = 0
 
 
 def close():
-    global _camera
+    global _camera, _preview_frame, _preview_ticks
     if _camera is not None:
         _camera.release()
         _camera = None
+    _preview_frame = None
+    _preview_ticks = 0
 
 
 def _select_camera(step):
@@ -137,10 +155,10 @@ def _set_slider_value(name, px):
 
 def handle_tap(px, py):
     global _drag_control
-    if close_btn_rect.collidepoint(px, py):
+    if _close_hit_rect.collidepoint(px, py):
         _close_popup()
         return
-    if _camera_retry_rect.collidepoint(px, py) and _camera is None:
+    if _camera_retry_hit_rect.collidepoint(px, py) and _camera is None:
         open()
         return
     if not panel_rect.collidepoint(px, py):
@@ -148,21 +166,21 @@ def handle_tap(px, py):
         return
 
     for name, rect in _slider_rects.items():
-        hit = rect.inflate(0, max(24, int(HEIGHT * 0.04)))
+        hit = base.make_touch_rect(rect)
         if hit.collidepoint(px, py):
             _drag_control = name
             _set_slider_value(name, px)
             return
 
-    if _display_rect.collidepoint(px, py):
+    if _display_hit_rect.collidepoint(px, py):
         fullscreen = not player_data.get_settings()["fullscreen"]
         _save_settings(fullscreen=fullscreen)
         if _display_change is not None:
             _display_change(fullscreen)
         return
-    if _camera_minus_rect.collidepoint(px, py):
+    if _camera_minus_hit_rect.collidepoint(px, py):
         _select_camera(-1)
-    elif _camera_plus_rect.collidepoint(px, py):
+    elif _camera_plus_hit_rect.collidepoint(px, py):
         _select_camera(1)
 
 
@@ -211,26 +229,29 @@ def _draw_button(surf, rect, label):
 
 
 def _draw_camera_preview(surf):
-    global _camera, _camera_error, _camera_retry_rect
+    global _camera, _camera_error, _camera_retry_rect, _preview_frame, _preview_ticks
     pygame.draw.rect(surf, (8, 12, 12), _camera_preview_rect, border_radius=8)
     pygame.draw.rect(surf, (116, 131, 105), _camera_preview_rect, width=2, border_radius=8)
     try:
-        frame = _camera.read() if _camera is not None else None
+        now = pygame.time.get_ticks()
+        if _camera is not None and now - _preview_ticks >= 33:
+            frame = _camera.read_preview()
+            _preview_frame = (
+                base.fit_surface(
+                    frame,
+                    (_camera_preview_rect.width - 8, _camera_preview_rect.height - 8),
+                )
+                if frame is not None
+                else None
+            )
+            _preview_ticks = now
+        frame = _preview_frame
     except CameraError as exc:
         _camera_error = str(exc)
         close()
         frame = None
     if frame is not None:
-        scale = min(
-            (_camera_preview_rect.width - 8) / frame.get_width(),
-            (_camera_preview_rect.height - 8) / frame.get_height(),
-        )
-        size = (
-            max(1, int(frame.get_width() * scale)),
-            max(1, int(frame.get_height() * scale)),
-        )
-        image = pygame.transform.smoothscale(frame, size)
-        surf.blit(image, image.get_rect(center=_camera_preview_rect.center))
+        surf.blit(frame, frame.get_rect(center=_camera_preview_rect.center))
         label = "Live camera preview"
         color = (220, 236, 208)
     else:

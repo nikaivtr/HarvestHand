@@ -33,6 +33,32 @@ def make_close_rect(panel_rect, width, height, size_pct=0.05, margin=10):
     return pygame.Rect(panel_rect.right - size - margin, panel_rect.top + margin, size, size)
 
 
+def make_touch_rect(rect, min_size=48):
+    """Expand a visual control to a centered minimum touch target."""
+    width = max(rect.width, min_size)
+    height = max(rect.height, min_size)
+    return pygame.Rect(
+        rect.centerx - width // 2,
+        rect.centery - height // 2,
+        width,
+        height,
+    )
+
+
+def fit_surface(surface, max_size):
+    scale = min(
+        max_size[0] / surface.get_width(),
+        max_size[1] / surface.get_height(),
+    )
+    size = (
+        max(1, round(surface.get_width() * scale)),
+        max(1, round(surface.get_height() * scale)),
+    )
+    if size == surface.get_size():
+        return surface
+    return pygame.transform.smoothscale(surface, size)
+
+
 def draw_overlay(surf, width, height):
     overlay = pygame.Surface((width, height), pygame.SRCALPHA)
     overlay.fill((0, 0, 0, 150))

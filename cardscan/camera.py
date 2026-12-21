@@ -16,6 +16,9 @@
 #                   pipeline can be developed and tested on a
 #                   laptop with no camera attached
 #    NullCamera     always returns None (headless CI, tests)
+
+# read() remains full-resolution for recognition; read_preview() is
+# capped at 640x360 for display.
 #
 #  OpenCV is imported lazily and only inside open(). A machine
 #  without cv2 installed still runs the game and still trains a
@@ -32,6 +35,8 @@ import pygame
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 720
 TARGET_FPS = 60
+PREVIEW_MAX_WIDTH = 640
+PREVIEW_MAX_HEIGHT = 360
 
 
 class CameraError(Exception):
@@ -43,6 +48,9 @@ class _Base:
 
     def read(self):
         raise NotImplementedError
+
+    def read_preview(self):
+        return self.read()
 
     def release(self):
         pass
@@ -195,6 +203,26 @@ class OpenCVCamera(_Base):
         self.resolution = surface.get_size()
         return surface
 
+    def read_preview(self):
+        """Return a downscaled frame for display without changing scanner input."""
+        if self._cap is None:
+            return None
+        with self._frame_lock:
+            frame = self._latest_frame
+            error = self._read_error
+        if error:
+            raise CameraError(
+                f"camera {self.device} failed while reading a preview frame: {error}"
+            )
+        if frame is None:
+            return None
+        try:
+            return _preview_frame_to_surface(self._cv2, frame)
+        except self._cv2.error as exc:
+            raise CameraError(
+                f"camera {self.device} failed while converting a preview frame: {exc}"
+            ) from exc
+
     def release(self):
         self._stop_event.set()
         if self._cap is not None:
@@ -318,6 +346,27 @@ class RaspberryPiCamera(_Base):
         self.resolution = surface.get_size()
         return surface
 
+    def read_preview(self):
+        if self._camera is None:
+            return None
+        with self._frame_lock:
+            frame = self._latest_frame
+            error = self._read_error
+        if error:
+            raise CameraError(
+                f"Raspberry Pi camera {self.device} failed while reading a preview "
+                f"frame: {error}"
+            )
+        if frame is None:
+            return None
+        try:
+            return _preview_frame_to_surface(self._cv2, frame)
+        except self._cv2.error as exc:
+            raise CameraError(
+                f"Raspberry Pi camera {self.device} failed while converting a "
+                f"preview frame: {exc}"
+            ) from exc
+
     def release(self):
         self._stop_event.set()
         camera = self._camera
@@ -348,6 +397,19 @@ def _frame_to_surface(cv2, frame):
     return pygame.image.frombuffer(
         rgb.tobytes(), (width, height), "RGB"
     ).copy()
+
+
+def _preview_frame_to_surface(cv2, frame):
+    height, width = frame.shape[:2]
+    scale = min(
+        1.0,
+        PREVIEW_MAX_WIDTH / width,
+        PREVIEW_MAX_HEIGHT / height,
+    )
+    if scale < 1.0:
+        size = (max(1, round(width * scale)), max(1, round(height * scale)))
+        frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+    return _frame_to_surface(cv2, frame)
 
 
 

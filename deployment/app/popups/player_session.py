@@ -9,6 +9,7 @@ from popups import base
 WIDTH = HEIGHT = 0
 _panel = None
 _close_rect = None
+_close_hit_rect = None
 _close_popup = None
 _on_continue = None
 _on_new_game = None
@@ -34,7 +35,7 @@ _RED = (132, 68, 51)
 
 
 def init(width, height, close_popup_callback, continue_callback, new_game_callback):
-    global WIDTH, HEIGHT, _panel, _close_rect, _close_popup
+    global WIDTH, HEIGHT, _panel, _close_rect, _close_hit_rect, _close_popup
     global _on_continue, _on_new_game, _choice_buttons, _name_buttons
     global _name_rect, _keyboard_buttons, _space_rect
     global _profile_rows, _previous_page_rect, _next_page_rect
@@ -45,8 +46,9 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
     _on_new_game = new_game_callback
     _panel = base.make_panel_rect(WIDTH, HEIGHT, w_pct=0.76, h_pct=0.82)
     _close_rect = base.make_close_rect(_panel, WIDTH, HEIGHT)
+    _close_hit_rect = base.make_touch_rect(_close_rect)
 
-    button_h = max(42, int(_panel.height * 0.105))
+    button_h = max(48, int(_panel.height * 0.105))
     button_gap = max(10, int(_panel.width * 0.025))
     choice_w = int((_panel.width * 0.88 - button_gap * 2) / 3)
     choice_y = _panel.bottom - button_h - int(_panel.height * 0.075)
@@ -61,7 +63,7 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
         ),
     }
     row_top = _panel.top + int(_panel.height * 0.31)
-    row_height = max(34, min(48, int(_panel.height * 0.105)))
+    row_height = max(44, min(52, int(_panel.height * 0.105)))
     row_gap = max(5, int(_panel.height * 0.014))
     row_width = int(_panel.width * 0.88)
     row_x = _panel.centerx - row_width // 2
@@ -74,7 +76,7 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
         )
         for index in range(_PROFILE_PAGE_SIZE)
     ]
-    page_size = max(28, min(36, int(_panel.height * 0.08)))
+    page_size = max(44, min(48, int(_panel.height * 0.10)))
     page_y = choice_y - page_size - max(6, int(_panel.height * 0.018))
     _previous_page_rect = pygame.Rect(
         _panel.centerx - page_size - 8, page_y, page_size, page_size
@@ -85,7 +87,7 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
 
     _name_rect = pygame.Rect(
         _panel.left + int(_panel.width * 0.12),
-        _panel.top + int(_panel.height * 0.29),
+        _panel.top + int(_panel.height * 0.24),
         int(_panel.width * 0.76),
         max(38, int(_panel.height * 0.09)),
     )
@@ -107,12 +109,12 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
 
     key_gap = 6
     key_width = max(16, (_panel.width - 2 * 24 - 9 * key_gap) // 10)
-    keyboard_y = _name_rect.bottom + max(14, int(_panel.height * 0.035))
+    keyboard_y = _name_rect.bottom + max(10, int(_panel.height * 0.025))
     available_key_height = (
         name_button_y - keyboard_y - 4 * key_gap
     ) // 4
     key_height = min(
-        max(28, int(_panel.height * 0.075)),
+        max(36, int(_panel.height * 0.095)),
         max(1, available_key_height),
     )
     _keyboard_buttons = []
@@ -215,7 +217,7 @@ def _button_action(key):
 
 def handle_tap(px, py):
     global _name, _profile, _profile_page, _error
-    if _close_rect.collidepoint(px, py):
+    if _close_hit_rect.collidepoint(px, py):
         _close()
         return
     if not _panel.collidepoint(px, py):

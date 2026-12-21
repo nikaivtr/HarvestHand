@@ -169,6 +169,39 @@ class PlayerProfileTests(unittest.TestCase):
 
         self.assertEqual(continued[0]["id"], profiles[3]["id"])
 
+    def test_profile_touch_controls_fit_800_by_480_layout(self):
+        import pygame
+
+        panel = pygame.Rect(96, 43, 608, 394)
+        close_rect = pygame.Rect(670, 50, 28, 28)
+        with (
+            patch.object(player_session.base, "make_panel_rect", return_value=panel),
+            patch.object(player_session.base, "make_close_rect", return_value=close_rect),
+            patch("pygame.key.stop_text_input"),
+        ):
+            player_session.init(800, 480, lambda: None, lambda _: None, lambda: None)
+
+        self.assertGreaterEqual(player_session._close_hit_rect.width, 48)
+        self.assertGreaterEqual(player_session._close_hit_rect.height, 48)
+        self.assertGreaterEqual(
+            min(rect.height for rect in player_session._choice_buttons.values()),
+            48,
+        )
+        self.assertGreaterEqual(player_session._previous_page_rect.height, 44)
+        self.assertGreaterEqual(
+            min(rect.height for _, rect in player_session._keyboard_buttons),
+            36,
+        )
+        self.assertGreaterEqual(player_session._space_rect.height, 36)
+        name_controls = [
+            rect for _, rect in player_session._keyboard_buttons
+        ] + [player_session._space_rect]
+        self.assertTrue(all(panel.contains(rect) for rect in name_controls))
+        for index, rect in enumerate(name_controls):
+            self.assertFalse(
+                any(rect.colliderect(other) for other in name_controls[index + 1:])
+            )
+
     def test_corrupt_save_is_not_overwritten_when_creating_a_profile(self):
         original_contents = "{not valid json"
         player_data._DATA_PATH.write_text(original_contents, encoding="utf-8")

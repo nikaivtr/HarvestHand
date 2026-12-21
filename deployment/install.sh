@@ -92,6 +92,11 @@ required_system_packages=(
     libxss1
     libxkbcommon0
 )
+if apt-cache show python3-picamera2 2>/dev/null | grep -q '^Package: python3-picamera2$'; then
+    required_system_packages+=(python3-picamera2)
+else
+    printf 'Picamera2 is not available from the configured apt sources; USB cameras will still be supported.\n'
+fi
 case "$VERSION_CODENAME" in
     bookworm) required_system_packages+=(libasound2 libpipewire-0.3-0) ;;
     trixie) required_system_packages+=(libasound2t64 libpipewire-0.3-0t64) ;;
@@ -140,8 +145,8 @@ if [[ -f "$INSTALL_DIR/.installed-version" ]]; then
     fi
 
     case "$installed_version:$VERSION" in
-        1.0.0:1.0.1|1.0.1:1.0.1) upgrade_existing=1 ;;
-        *) fail "Version $installed_version is already installed. This installer can upgrade 1.0.0 to $VERSION; uninstall other versions first." ;;
+        1.0.0:1.0.2|1.0.1:1.0.2|1.0.2:1.0.2) upgrade_existing=1 ;;
+        *) fail "Version $installed_version is already installed. This installer can upgrade 1.0.0 or 1.0.1 to $VERSION; uninstall other versions first." ;;
     esac
 fi
 
@@ -172,6 +177,7 @@ python3 -m venv "$VENV_STAGING"
 import cv2
 import numpy
 import pygame
+import sys
 from cardscan import features, marker, model
 
 loaded = model.load_model()
@@ -181,8 +187,15 @@ if loaded.get("feature_version") != features.PREPROCESS_VERSION:
     raise SystemExit("The bundled model and preprocessing versions do not match.")
 if not hasattr(cv2, "aruco") or not marker.available():
     raise SystemExit("OpenCV ArUco support is unavailable.")
+sys.path.append("/usr/lib/python3/dist-packages")
 print(f"pygame-ce {pygame.version.ver}; numpy {numpy.__version__}; OpenCV {cv2.__version__}")
 print(f"Recognition model feature version {loaded['feature_version']}; classes {len(loaded['cards'])}")
+try:
+    from picamera2 import Picamera2
+except ImportError:
+    print("Picamera2 is unavailable; USB camera capture remains supported.")
+else:
+    print(f"Picamera2 {Picamera2.__module__} is available")
 '
 )
 

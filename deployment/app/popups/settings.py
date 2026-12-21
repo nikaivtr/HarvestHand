@@ -85,10 +85,14 @@ def open():
     close()
     try:
         _camera = open_camera(
-            kind="opencv",
+            kind="auto",
             device=_settings_values["camera_device"],
         )
-        _camera_error = ""
+        if _camera.backend == "null":
+            _camera = None
+            _camera_error = "No compatible camera was found."
+        else:
+            _camera_error = ""
     except CameraError as exc:
         _camera = None
         _camera_error = str(exc)

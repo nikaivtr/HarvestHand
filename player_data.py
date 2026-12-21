@@ -29,6 +29,7 @@ _DEFAULT_SETTINGS = {
     "camera_device": 0,
 }
 _data = None
+_load_failed = False
 _current_run = None
 _active_profile_id = None
 _last_error = ""
@@ -37,7 +38,7 @@ _score_prompts_deferred = False
 
 
 def _load():
-    global _data
+    global _data, _load_failed
     if _data is not None:
         return _data
 
@@ -47,6 +48,7 @@ def _load():
         contents = None
     except OSError as exc:
         _report_error(f"Could not read local game data: {exc}")
+        _load_failed = True
         contents = None
 
     if contents is None:
@@ -56,10 +58,12 @@ def _load():
             loaded = json.loads(contents)
             if not isinstance(loaded, dict):
                 _report_error("Local game data has an invalid root; using fresh defaults.")
+                _load_failed = True
                 loaded = {}
             _data = loaded
         except json.JSONDecodeError as exc:
             _report_error(f"Local game data is invalid JSON: {exc}")
+            _load_failed = True
             _data = {}
 
     settings = _data.setdefault("settings", {})
@@ -132,6 +136,17 @@ def last_profile():
     return {**deepcopy(profile), "id": profile_id}
 
 
+def list_profiles():
+    return sorted(
+        (
+            {**deepcopy(profile), "id": profile_id}
+            for profile_id, profile in _load()["profiles"].items()
+            if isinstance(profile, dict)
+        ),
+        key=lambda profile: (str(profile.get("name", "")).casefold(), profile["id"]),
+    )
+
+
 def current_profile():
     data = _load()
     profile_id = _active_profile_id or data.get("last_profile_id")
@@ -146,7 +161,7 @@ def active_profile_id():
 
 
 def select_profile(profile_id):
-    global _active_profile_id
+    global _active_profile_id, _current_run, _score_prompts_deferred
     data = _load()
     if profile_id not in data["profiles"]:
         _report_error("The selected player profile no longer exists.")
@@ -159,11 +174,13 @@ def select_profile(profile_id):
         _active_profile_id = previous_id
         data["last_profile_id"] = previous_last_id
         return False
+    _current_run = None
+    _score_prompts_deferred = False
     return True
 
 
 def create_profile(player_name):
-    global _active_profile_id
+    global _active_profile_id, _current_run, _score_prompts_deferred
     name = str(player_name).strip()[:16]
     if not name:
         _report_error("Enter a name before starting a new game.")
@@ -194,6 +211,8 @@ def create_profile(player_name):
         data["last_profile_id"] = previous_last_id
         _active_profile_id = previous_active_id
         return False
+    _current_run = None
+    _score_prompts_deferred = False
     return True
 
 
@@ -238,13 +257,16 @@ def player_rankings():
 def _save():
     global _last_error
     data = _load()
+    if _load_failed:
+        _report_error("Local game data could not be read; refusing to overwrite it.")
+        return False
     temp_path = _DATA_PATH.with_suffix(".tmp")
     try:
         _DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-        temp_path.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        with temp_path.open("w", encoding="utf-8") as temp_file:
+            temp_file.write(json.dumps(data, ensure_ascii=False, indent=2))
+            temp_file.flush()
+            os.fsync(temp_file.fileno())
         temp_path.replace(_DATA_PATH)
     except OSError as exc:
         _report_error(f"Could not save local game data: {exc}")
@@ -527,9 +549,4 @@ def chapter_progress():
 
 
 def chapter_unlocked(chapter_id, chapter_ids):
-    try:
-        chapter_index = chapter_ids.index(chapter_id)
-    except ValueError:
-        return False
-    completed = chapter_progress()
-    return all(previous_id in completed for previous_id in chapter_ids[:chapter_index])
+    return chapter_id in chapter_ids

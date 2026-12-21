@@ -52,20 +52,20 @@ LEVELS = (
     {"name": "Garden Patrol", "move": 3.0, "spawn": (1.8, 0.9), "batch": (1, 1), "limit": 5, "types": ("beetle",)},
     {"name": "Growing Threat", "move": 2.6, "spawn": (1.5, 0.8), "batch": (1, 2), "limit": 6, "types": ("beetle", "worm")},
     {"name": "Pest Invasion", "move": 2.2, "spawn": (1.2, 0.7), "batch": (1, 2), "limit": 7, "types": ("beetle", "worm", "spider", "fly")},
-    {"name": "Last Harvest", "move": 1.8, "spawn": (1.0, 0.6), "batch": (1, 3), "limit": 8, "types": ("beetle", "worm", "spider", "rat", "fly")},
+    {"name": "Last Harvest", "move": 2.4, "spawn": (1.5, 1.0), "batch": (1, 2), "limit": 8, "types": ("beetle", "worm", "spider", "rat", "fly")},
 )
-MADNESS_START_SPAWN = 0.65
-MADNESS_MIN_SPAWN = 0.15
-MADNESS_SPAWN_RAMP_PER_SECOND = 0.01
+MADNESS_START_SPAWN = 1.0
+MADNESS_MIN_SPAWN = 0.5
+MADNESS_SPAWN_RAMP_PER_SECOND = 0.005
 MADNESS_START_LIMIT = 12
 MADNESS_LIMIT_STEP_SECONDS = 25
 MADNESS_MAX_EXTRA_PESTS = 8
-MADNESS_BATCH_START = (2, 3)
-MADNESS_BATCH_GROWTH_SECONDS = 15
-MADNESS_BATCH_MAX = 7
-MADNESS_MOVE_INTERVAL = 0.75
-MADNESS_MIN_MOVE_INTERVAL = 0.6
-MADNESS_MOVE_RAMP_PER_SECOND = 0.003
+MADNESS_BATCH_START = (1, 2)
+MADNESS_BATCH_GROWTH_SECONDS = 25
+MADNESS_BATCH_MAX = 5
+MADNESS_MOVE_INTERVAL = 1.0
+MADNESS_MIN_MOVE_INTERVAL = 0.85
+MADNESS_MOVE_RAMP_PER_SECOND = 0.0015
 MADNESS_SWARM_SIZE = 6
 SPLAT_DURATION = 0.55
 PLANT_TILES = {(2, 0), (2, 2), (2, 4), (1, 1), (1, 3)}

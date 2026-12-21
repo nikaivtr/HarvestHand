@@ -616,10 +616,11 @@ def _button_rects():
     if _level_mgr.get_config()["rotation"]:
         labels.insert(2, "rotate")
 
-    group_w = int(WIDTH * (0.84 if len(labels) == 4 else 0.64))
-    gap = max(8, int(WIDTH * 0.014))
+    side_margin = max(12, int(WIDTH * 0.025))
+    gap = max(8, int(WIDTH * 0.012))
+    group_w = max(1, WIDTH - side_margin * 2)
     button_w = (group_w - gap * (len(labels) - 1)) // len(labels)
-    button_h = min(58, max(42, int(HEIGHT * 0.065)))
+    button_h = min(58, max(42, int(HEIGHT * 0.085)))
     footer_h = max(68, int(HEIGHT * 0.105))
     start_x = (WIDTH - group_w) // 2
     top = HEIGHT - footer_h + (footer_h - button_h) // 2

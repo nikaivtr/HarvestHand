@@ -1,4 +1,4 @@
-"""Five-level garden-themed memory matching game."""
+"""Three-level garden-themed memory matching game."""
 
 from array import array
 import math
@@ -51,7 +51,7 @@ _card_back_image = None
 _success_callback = None
 _success_action_label = "Continue Story"
 
-_LEVEL_PAIRS = (3, 4, 6, 8, 10)
+_LEVEL_PAIRS = (2, 3, 4)
 _PREVIEW_START_MS = 6000
 _PREVIEW_STEP_MS = 500
 _PREVIEW_MAX_MS = 8000
@@ -969,7 +969,7 @@ def _draw_completion(surf):
     detail = (
         f"Level {_level_index + 1} complete! You're ready for the next challenge."
         if not _finale
-        else "You completed all five garden memory challenges!"
+        else "You completed all three garden memory challenges!"
     )
     detail_label = _fit(_font_body, detail, int(panel.width * 0.88), _PALETTE["ink"])
     surf.blit(detail_label, detail_label.get_rect(center=(WIDTH // 2, int(HEIGHT * 0.51))))

@@ -81,11 +81,14 @@ def open():
     if not _cam_opened:
         try:
             _scanner.open_camera(
-                kind="opencv",
+                kind="auto",
                 device=player_data.get_settings()["camera_device"],
             )
+            if _scanner.cam.backend == "null":
+                raise CameraError("No compatible camera was found.")
             _cam_opened = True
         except CameraError as exc:
+            _scanner.cancel()
             _result_msg = f"Camera unavailable: {exc}"
             _result_msg_until = pygame.time.get_ticks() + 5000
             _result_msg_color = (255, 170, 140)

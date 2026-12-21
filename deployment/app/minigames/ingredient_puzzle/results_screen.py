@@ -51,12 +51,16 @@ class ResultsScreen:
 
     def _build_buttons(self):
         self.buttons = {}
-        pw = int(self.WIDTH * 0.42)
-        bh = int(self.HEIGHT * 0.075)
-        gap = int(self.HEIGHT * 0.03)
+        side_margin = max(12, int(self.WIDTH * 0.04))
+        gap = max(8, int(self.WIDTH * 0.02))
+        pw = (self.WIDTH - side_margin * 2 - gap) // 2
+        bh = min(58, max(42, int(self.HEIGHT * 0.09)))
         total_w = pw * 2 + gap
         start_x = (self.WIDTH - total_w) // 2
-        start_y = int(self.HEIGHT * 0.62)
+        start_y = min(
+            int(self.HEIGHT * 0.62),
+            self.HEIGHT - bh - max(12, int(self.HEIGHT * 0.03)),
+        )
 
         if self.mode == "timeup":
             self.buttons["retry"] = pygame.Rect(start_x, start_y, pw, bh)
@@ -134,6 +138,12 @@ class ResultsScreen:
         pygame.draw.rect(surf, color, rect, border_radius=16)
         pygame.draw.rect(surf, (255, 244, 207), rect, width=2, border_radius=16)
         txt = self.font_body.render(label, True, (255, 255, 255))
+        if txt.get_width() > rect.width - 16:
+            target_width = rect.width - 16
+            txt = pygame.transform.smoothscale(
+                txt,
+                (target_width, max(1, round(txt.get_height() * target_width / txt.get_width()))),
+            )
         surf.blit(txt, txt.get_rect(center=rect.center))
 
     def handle_tap(self, pos):

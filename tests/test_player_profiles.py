@@ -2,8 +2,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import player_data
+from popups import player_session
 from story.engine import StoryEngine
 
 
@@ -22,6 +24,7 @@ class PlayerProfileTests(unittest.TestCase):
     @staticmethod
     def _reset_state():
         player_data._data = None
+        player_data._load_failed = False
         player_data._current_run = None
         player_data._active_profile_id = None
         player_data._last_error = ""
@@ -55,20 +58,13 @@ class PlayerProfileTests(unittest.TestCase):
         self.assertIsNone(player_data.chapter_save())
         self.assertEqual(player_data.chapter_rankings(), [])
 
-    def test_chapter_unlocks_follow_completed_chapter_order(self):
+    def test_all_known_chapters_are_unlocked_without_progress(self):
         chapter_ids = ["ch01_pechay", "ch02_monggo", "ch03_okra"]
         self.assertTrue(player_data.create_profile("Kai"))
-        self.assertTrue(player_data.chapter_unlocked(chapter_ids[0], chapter_ids))
-        self.assertFalse(player_data.chapter_unlocked(chapter_ids[1], chapter_ids))
-
-        player_data.begin_chapter(chapter_ids[0])
-        player_data.complete_chapter()
-        self.assertTrue(player_data.chapter_unlocked(chapter_ids[1], chapter_ids))
-        self.assertFalse(player_data.chapter_unlocked(chapter_ids[2], chapter_ids))
-
-        player_data.begin_chapter(chapter_ids[1])
-        player_data.complete_chapter()
-        self.assertTrue(player_data.chapter_unlocked(chapter_ids[2], chapter_ids))
+        for chapter_id in chapter_ids:
+            with self.subTest(chapter=chapter_id):
+                self.assertTrue(player_data.chapter_unlocked(chapter_id, chapter_ids))
+        self.assertFalse(player_data.chapter_unlocked("unknown", chapter_ids))
 
     def test_standalone_minigame_score_updates_profile_total(self):
         self.assertTrue(player_data.create_profile("Sam"))
@@ -104,6 +100,86 @@ class PlayerProfileTests(unittest.TestCase):
         self.assertFalse(player_data.create_profile("robin"))
         self.assertEqual(player_data.active_profile_id(), first_profile_id)
         self.assertEqual(len(player_data._load()["profiles"]), 1)
+
+    def test_profiles_and_scores_remain_accessible_after_creating_more_profiles(self):
+        self.assertTrue(player_data.create_profile("Maya"))
+        first_profile_id = player_data.active_profile_id()
+        self.assertTrue(player_data.record_minigame_result("memory_game", 500))
+        player_data.begin_chapter("ch01_pechay")
+        checkpoint = {
+            "chapter": "ch01_pechay",
+            "engine": {"slide_idx": 3},
+            "day": 2,
+        }
+        self.assertTrue(player_data.save_chapter_progress(checkpoint))
+        player_data.abort_chapter()
+
+        self.assertTrue(player_data.create_profile("Sam"))
+        second_profile_id = player_data.active_profile_id()
+        self.assertTrue(player_data.record_minigame_result("memory_game", 150))
+
+        self._reset_state()
+        profiles = player_data.list_profiles()
+        self.assertEqual([profile["name"] for profile in profiles], ["Maya", "Sam"])
+        self.assertEqual(
+            {profile["id"] for profile in profiles},
+            {first_profile_id, second_profile_id},
+        )
+        self.assertTrue(player_data.select_profile(first_profile_id))
+        self.assertEqual(player_data.profile_total_score(), 500)
+        saved = player_data.chapter_save("ch01_pechay")
+        self.assertEqual(saved["engine"]["slide_idx"], 3)
+        self.assertTrue(player_data.select_profile(second_profile_id))
+        self.assertEqual(player_data.profile_total_score(), 150)
+
+    def test_new_profile_does_not_inherit_the_previous_players_active_run(self):
+        self.assertTrue(player_data.create_profile("Maya"))
+        player_data.begin_chapter("ch01_pechay")
+        player_data.record_minigame_result("memory_game", 500)
+
+        self.assertTrue(player_data.create_profile("Sam"))
+        self.assertIsNone(player_data.complete_chapter())
+        self.assertTrue(player_data.record_minigame_result("whack_a_pest", 150))
+        self.assertEqual(player_data.profile_total_score(), 150)
+
+    def test_profile_picker_can_select_profiles_beyond_the_first_page(self):
+        import pygame
+
+        for index in range(5):
+            self.assertTrue(player_data.create_profile(f"Player {index}"))
+        profiles = player_data.list_profiles()
+        self.assertTrue(player_data.select_profile(profiles[0]["id"]))
+        continued = []
+        panel = pygame.Rect(96, 43, 608, 394)
+        close_rect = pygame.Rect(670, 50, 28, 28)
+        with (
+            patch.object(player_session.base, "make_panel_rect", return_value=panel),
+            patch.object(player_session.base, "make_close_rect", return_value=close_rect),
+            patch("pygame.key.stop_text_input"),
+        ):
+            player_session.init(
+                800, 480, lambda: None, continued.append, lambda: None
+            )
+            player_session.open()
+            player_session.handle_tap(*player_session._next_page_rect.center)
+            self.assertEqual(player_session._profile["id"], profiles[3]["id"])
+            player_session.handle_tap(
+                *player_session._choice_buttons["continue"].center
+            )
+
+        self.assertEqual(continued[0]["id"], profiles[3]["id"])
+
+    def test_corrupt_save_is_not_overwritten_when_creating_a_profile(self):
+        original_contents = "{not valid json"
+        player_data._DATA_PATH.write_text(original_contents, encoding="utf-8")
+        player_data._data = None
+        player_data._load_failed = False
+
+        self.assertFalse(player_data.create_profile("Fresh"))
+        self.assertEqual(
+            player_data._DATA_PATH.read_text(encoding="utf-8"),
+            original_contents,
+        )
 
     def test_story_engine_restores_branch_and_dialogue_position(self):
         chapter = {

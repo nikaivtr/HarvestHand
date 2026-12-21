@@ -15,12 +15,13 @@ tools.
   downloading Python packages. A Pi reporting about 1.1 GiB free will be
   refused; free more space or expand the filesystem first.
 - Internet access for the initial installer to obtain ARM64 Python wheels from
-  PyPI and, if needed, `python3-venv` from apt. Normal gameplay does not require
-  internet.
-- A camera exposed to OpenCV as a video device for live card recognition.
-  Camera access is optional for navigating the menus, but required for scanning
-  cards. CSI-camera availability depends on the Pi camera stack and must be
-  checked on the actual device.
+  PyPI and, if needed, `python3-venv`, Picamera2, and runtime libraries from
+  apt. Normal gameplay does not require internet.
+- A USB camera exposed as a video device, or a Raspberry Pi CSI camera
+  supported by Picamera2. Camera access is optional for navigating the menus,
+  but required for scanning cards. The installer offers to install
+  `python3-picamera2` when available from the configured apt sources; USB
+  scanning remains available when the package is absent.
 
 ## Install
 
@@ -33,10 +34,11 @@ tools.
    ```
 
 3. If prompted, approve installation of the small system prerequisites with
-   `apt`, including any missing SDL display/audio backend libraries. The
-   installer creates a private Python environment, installs only binary ARM64
-   wheels, verifies Pygame/OpenCV/ArUco and the bundled model, and registers
-   the desktop launcher.
+   `apt`, including Picamera2 when available and missing SDL display/audio
+   backend libraries. The installer creates a private Python environment,
+   installs only binary ARM64 wheels, verifies Pygame/OpenCV/ArUco and the
+   bundled model, checks Picamera2 if present, and registers the desktop
+   launcher.
 4. Open **HarvestHand** from the Applications menu or the desktop icon. The
    game opens in its normal Pygame window; no terminal or manual venv
    activation is needed for normal play.
@@ -44,9 +46,9 @@ tools.
 The application is installed in `~/.local/lib/harvesthand`. Player profiles
 and progress remain in `~/.local/share/harvesthand` (or the configured
 `XDG_DATA_HOME`) and are not overwritten by installation or removed by
-uninstallation. Version 1.0.1 upgrades a recognized 1.0.0 installation in
-place and rebuilds its private Python environment for the detected OS/Python
-pair. Other installed versions must be uninstalled first.
+uninstallation. Version 1.0.2 upgrades recognized 1.0.0 and 1.0.1
+installations in place and rebuilds its private Python environment for the
+detected OS/Python pair. Other installed versions must be uninstalled first.
 
 ## Uninstall
 
@@ -73,6 +75,13 @@ it does not accidentally select older Raspberry Pi system packages or attempt
 to compile packages on the Pi. It checks for the native libraries used by
 OpenCV and SDL's ALSA, PipeWire, PulseAudio, Wayland, EGL/GL, DRM/GBM, and X11
 backends, and offers to install any missing packages with `apt`.
+
+The camera adapter requests 60 FPS and continuously captures in a background
+thread so the game can display the newest available frame without waiting on
+each camera read. The camera driver and selected resolution determine the
+actual frame rate; unsupported modes fall back to the device's negotiated rate.
+On Linux, camera discovery tries Picamera2 first when installed, then OpenCV
+video devices.
 
 ## Verify and launch
 
@@ -110,9 +119,8 @@ For a USB camera, check whether a device exists with:
 ls -l /dev/video*
 ```
 
-The camera module currently uses OpenCV `VideoCapture` with camera device 0.
-Some CSI-camera configurations do not expose a compatible V4L2 device by
-default; this bundle does not replace or reconfigure the camera stack.
+The installer does not reconfigure the camera stack or enable a camera
+interface that is disabled in Raspberry Pi OS settings.
 
 ## Troubleshooting
 
@@ -122,8 +130,9 @@ default; this bundle does not replace or reconfigure the camera stack.
 - **Installer says no binary wheel is available:** it stops rather than trying
   a source build. Confirm a supported 64-bit Bookworm/Python 3.11 or
   Trixie/Python 3.13 combination and network access to PyPI.
-- **Camera unavailable:** check `/dev/video*`, camera permissions, and the
-  Raspberry Pi camera/V4L2 configuration. This does not indicate that the
-  bundled model is missing.
+- **Camera unavailable:** check camera permissions and confirm the camera is
+  enabled in Raspberry Pi OS. Picamera2 is installed by the installer when
+  available; USB cameras are found through OpenCV video devices. This does not
+  indicate that the bundled model is missing.
 - **Desktop icon does not launch on first click:** some desktop environments
   require a one-time “Allow Launching” action for a copied desktop shortcut.

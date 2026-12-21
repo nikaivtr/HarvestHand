@@ -14,6 +14,11 @@ _on_continue = None
 _on_new_game = None
 _stage = "choice"
 _profile = None
+_profiles = []
+_profile_page = 0
+_profile_rows = []
+_previous_page_rect = None
+_next_page_rect = None
 _name = ""
 _error = ""
 _choice_buttons = {}
@@ -21,6 +26,7 @@ _name_buttons = {}
 _name_rect = None
 _keyboard_buttons = []
 _space_rect = None
+_PROFILE_PAGE_SIZE = 3
 
 _CREAM = (255, 246, 220)
 _GREEN = (79, 119, 62)
@@ -31,6 +37,7 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
     global WIDTH, HEIGHT, _panel, _close_rect, _close_popup
     global _on_continue, _on_new_game, _choice_buttons, _name_buttons
     global _name_rect, _keyboard_buttons, _space_rect
+    global _profile_rows, _previous_page_rect, _next_page_rect
 
     WIDTH, HEIGHT = width, height
     _close_popup = close_popup_callback
@@ -53,6 +60,28 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
             choice_x + (choice_w + button_gap) * 2, choice_y, choice_w, button_h
         ),
     }
+    row_top = _panel.top + int(_panel.height * 0.31)
+    row_height = max(34, min(48, int(_panel.height * 0.105)))
+    row_gap = max(5, int(_panel.height * 0.014))
+    row_width = int(_panel.width * 0.88)
+    row_x = _panel.centerx - row_width // 2
+    _profile_rows = [
+        pygame.Rect(
+            row_x,
+            row_top + index * (row_height + row_gap),
+            row_width,
+            row_height,
+        )
+        for index in range(_PROFILE_PAGE_SIZE)
+    ]
+    page_size = max(28, min(36, int(_panel.height * 0.08)))
+    page_y = choice_y - page_size - max(6, int(_panel.height * 0.018))
+    _previous_page_rect = pygame.Rect(
+        _panel.centerx - page_size - 8, page_y, page_size, page_size
+    )
+    _next_page_rect = pygame.Rect(
+        _panel.centerx + 8, page_y, page_size, page_size
+    )
 
     _name_rect = pygame.Rect(
         _panel.left + int(_panel.width * 0.12),
@@ -115,9 +144,22 @@ def init(width, height, close_popup_callback, continue_callback, new_game_callba
 
 
 def open():
-    global _stage, _profile, _name, _error
+    global _stage, _profile, _profiles, _profile_page, _name, _error
+    _profiles = player_data.list_profiles()
     _profile = player_data.last_profile()
-    _stage = "choice" if _profile else "name"
+    _stage = "choice" if _profiles else "name"
+    _profile_page = 0
+    if _profile is None and _profiles:
+        _profile = _profiles[0]
+    if _profile:
+        selected_index = next(
+            (
+                index for index, profile in enumerate(_profiles)
+                if profile["id"] == _profile["id"]
+            ),
+            0,
+        )
+        _profile_page = selected_index // _PROFILE_PAGE_SIZE
     _name = ""
     _error = ""
     _sync_text_input()
@@ -148,7 +190,7 @@ def _button_action(key):
     global _stage, _name, _error
     if _stage == "choice":
         if key == "continue":
-            if not player_data.select_profile(_profile["id"]):
+            if _profile is None or not player_data.select_profile(_profile["id"]):
                 _error = player_data.last_error()
                 return
             _sync_text_input()
@@ -172,7 +214,7 @@ def _button_action(key):
 
 
 def handle_tap(px, py):
-    global _name
+    global _name, _profile, _profile_page, _error
     if _close_rect.collidepoint(px, py):
         _close()
         return
@@ -181,6 +223,26 @@ def handle_tap(px, py):
         return
 
     if _stage == "choice":
+        visible_start = _profile_page * _PROFILE_PAGE_SIZE
+        visible_profiles = _profiles[
+            visible_start:visible_start + _PROFILE_PAGE_SIZE
+        ]
+        for profile, rect in zip(visible_profiles, _profile_rows):
+            if rect.collidepoint(px, py):
+                _profile = profile
+                _error = ""
+                return
+        if _previous_page_rect.collidepoint(px, py):
+            if _profile_page > 0:
+                _profile_page -= 1
+                _profile = _profiles[_profile_page * _PROFILE_PAGE_SIZE]
+            return
+        if _next_page_rect.collidepoint(px, py):
+            page_count = (len(_profiles) + _PROFILE_PAGE_SIZE - 1) // _PROFILE_PAGE_SIZE
+            if _profile_page < page_count - 1:
+                _profile_page += 1
+                _profile = _profiles[_profile_page * _PROFILE_PAGE_SIZE]
+            return
         for key, rect in _choice_buttons.items():
             if rect.collidepoint(px, py):
                 _button_action(key)
@@ -258,27 +320,56 @@ def draw(surface):
 
     if _stage == "choice":
         title = _fit_text(
-            f"Continue as {_profile['name']}?",
-            int(HEIGHT * 0.052),
+            "Choose a saved player",
+            int(HEIGHT * 0.045),
             int(_panel.width * 0.82),
             True,
         )
         surface.blit(title, title.get_rect(
-            center=(_panel.centerx, _panel.top + int(_panel.height * 0.25))
+            center=(_panel.centerx, _panel.top + int(_panel.height * 0.24))
         ))
-        details = (
-            f"Saved total: {player_data.profile_total_score(_profile):,} points"
-            f"   |   Chapters completed: "
-            f"{len(_profile.get('completed_chapters', []))}"
+        visible_start = _profile_page * _PROFILE_PAGE_SIZE
+        visible_profiles = _profiles[
+            visible_start:visible_start + _PROFILE_PAGE_SIZE
+        ]
+        for profile, rect in zip(visible_profiles, _profile_rows):
+            selected = _profile and profile["id"] == _profile["id"]
+            color = (164, 125, 53) if selected else _GREEN
+            pygame.draw.rect(surface, color, rect, border_radius=8)
+            pygame.draw.rect(
+                surface,
+                (226, 205, 157),
+                rect,
+                width=3 if selected else 1,
+                border_radius=8,
+            )
+            details = (
+                f"{profile['name']}  |  "
+                f"{player_data.profile_total_score(profile):,} pts  |  "
+                f"{len(profile.get('completed_chapters', []))} chapters"
+            )
+            detail_text = _fit_text(
+                details, int(HEIGHT * 0.027), rect.width - 16, True
+            )
+            surface.blit(detail_text, detail_text.get_rect(center=rect.center))
+        page_count = max(
+            1, (len(_profiles) + _PROFILE_PAGE_SIZE - 1) // _PROFILE_PAGE_SIZE
         )
-        detail_text = _fit_text(
-            details, int(HEIGHT * 0.032), int(_panel.width * 0.86)
+        page_font = _font(int(HEIGHT * 0.026), bold=True)
+        pygame.draw.rect(surface, _GREEN, _previous_page_rect, border_radius=6)
+        pygame.draw.rect(surface, _GREEN, _next_page_rect, border_radius=6)
+        previous = page_font.render("<", True, _CREAM)
+        next_page = page_font.render(">", True, _CREAM)
+        surface.blit(previous, previous.get_rect(center=_previous_page_rect.center))
+        surface.blit(next_page, next_page.get_rect(center=_next_page_rect.center))
+        page_label = page_font.render(
+            f"{_profile_page + 1} / {page_count}", True, _CREAM
         )
-        surface.blit(detail_text, detail_text.get_rect(
-            center=(_panel.centerx, _panel.top + int(_panel.height * 0.38))
+        surface.blit(page_label, page_label.get_rect(
+            center=(_panel.centerx, _previous_page_rect.centery)
         ))
         _draw_button(surface, _choice_buttons["continue"], "Continue", _GREEN)
-        _draw_button(surface, _choice_buttons["new_game"], "New Game", _GREEN)
+        _draw_button(surface, _choice_buttons["new_game"], "New Player", _GREEN)
         _draw_button(surface, _choice_buttons["cancel"], "Cancel", _RED)
     else:
         prompt = _fit_text(

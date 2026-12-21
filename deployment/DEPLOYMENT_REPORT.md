@@ -2,9 +2,9 @@
 
 ## Audit status
 
-The runtime audit was completed before preparing the deployment bundle. This is
-a deployment-only change: game mechanics, chapter data, recognition thresholds,
-and the selected model are not being changed.
+The deployment bundle retains its audited model and pinned runtimes. Version
+1.0.2 adds the requested game difficulty, profile-selection, chapter-access,
+touchscreen-layout, and camera-capture updates to both the PC source and Pi app.
 
 ## Runtime entry point and paths
 
@@ -68,7 +68,7 @@ compiler or development headers are needed because the installer accepts
 binary wheels only. Optional OpenCL acceleration is not installed or required
 for the scanner.
 
-Deployment version 1.0.1 upgrades a recognized 1.0.0 installation in place.
+Deployment version 1.0.2 upgrades recognized 1.0.0 and 1.0.1 installations in place.
 The installer records the OS/Python runtime target separately and only skips
 installation when that marker, the venv interpreter, and the launcher all
 match. An old or mismatched runtime gets a fresh staged venv; saved player data
@@ -81,10 +81,11 @@ need to be completed on each target Pi.
 
 ## Recognition pipeline and model
 
-1. `cardscan.camera.OpenCVCamera` obtains live frames with
-   `cv2.VideoCapture`.
-2. The camera adapter converts BGR frames to RGB and wraps them as Pygame
-   surfaces. The preview is rendered in the game's Pygame window.
+1. `cardscan.camera` uses Picamera2 for Raspberry Pi CSI cameras and
+   `cv2.VideoCapture` for USB/other video cameras. Capture runs on a background
+   thread, requests 60 FPS, and keeps the newest frame for the game loop.
+2. The camera adapter converts frames to RGB Pygame surfaces. The preview is
+   rendered in the game's Pygame window.
 3. `cardscan.preprocess` and `cardscan.detect` use OpenCV and NumPy for
    boundary detection, marker-guided crops, and perspective correction.
 4. `cardscan.marker` reads ArUco marker IDs and card identity configuration.
@@ -135,24 +136,22 @@ without changing the system.
 ## Packaging validation
 
 - Corrected five Lucas character image references in the staged Linux package
-  to match the exact case of the existing filenames. The Windows source tree
-  remains unchanged.
+  to match the exact case of the existing filenames.
 - Audited 212 quoted asset-path candidates against the staged package using
   case-sensitive path checks; all resolved, including the ingredient-puzzle
   backgrounds under `minigames/ingredient_puzzle/`.
-- Parsed all 60 staged Python files and passed eight targeted action/chapter
-  scanning tests against the staged runtime.
-- `bash -n` passed for the deployment installer, uninstaller, and root-level
-  Raspberry Pi wrapper scripts. `git diff --check` passed.
+- All 25 Python tests passed on Windows. The packaged app imports, model
+  checksum, pinned requirements, installer shell syntax, and source/package
+  parity were verified.
 
 ## Compatibility limitations and validation boundary
 
-- The live camera path uses OpenCV device index 0 / V4L2-compatible capture.
-  USB cameras exposed as video devices are the intended path. CSI camera
-  availability depends on the Raspberry Pi camera stack exposing a compatible
-  device; this must be verified on the target hardware.
-- Resolution, camera permissions, display/fullscreen behavior, audio output,
-  desktop integration, and performance have not been tested on Raspberry Pi
+- Camera discovery uses Picamera2 for supported Raspberry Pi CSI cameras and
+  scans OpenCV video devices for USB cameras. It requests up to 60 FPS and
+  reads frames in a background thread; the actual rate depends on the camera
+  and negotiated mode.
+- Camera availability, FPS, display/fullscreen behavior, audio output, desktop
+  integration, and performance still need verification on Raspberry Pi
   hardware.
 - The Windows environment verified the model/runtime version match and
   ArUco availability. These results do not constitute ARM64 or physical-device

@@ -1,8 +1,8 @@
 # ============================================================
 #  cardscan - physical card recognition
 #
-#  Prepared for the Raspberry Pi build. Nothing in the game calls
-#  this yet; it is a self-contained, testable unit.
+#  Used by story scans and the live camera preview. Raspberry Pi
+#  CSI cameras use Picamera2; other cameras use OpenCV.
 #
 #  Typical use, once wiring it into gameplay:
 #
@@ -40,6 +40,7 @@ from cardscan.camera import (
     CameraError,
     open_camera,
     OpenCVCamera,
+    RaspberryPiCamera,
     FolderCamera,
     NullCamera,
 )
@@ -53,7 +54,8 @@ __all__ = [
     "extract", "load_image",
     "build_model", "save_model", "load_model", "is_trained",
     "classify", "match",
-    "CameraError", "open_camera", "OpenCVCamera", "FolderCamera",
+    "CameraError", "open_camera", "OpenCVCamera", "RaspberryPiCamera",
+    "FolderCamera",
     "NullCamera",
     "CardScanner", "ScanResult", "verify", "get_threshold",
     "marker",

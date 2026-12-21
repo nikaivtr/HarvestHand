@@ -23,12 +23,15 @@
 # ============================================================
 
 import os
+import sys
+import threading
 
 import pygame
 
 
 DEFAULT_WIDTH = 1280
 DEFAULT_HEIGHT = 720
+TARGET_FPS = 60
 
 
 class CameraError(Exception):
@@ -87,6 +90,12 @@ class OpenCVCamera(_Base):
         self.focus_locked = False
         self._cv2   = None
         self._cap   = None
+        self._stop_event = threading.Event()
+        self._frame_lock = threading.Lock()
+        self._capture_thread = None
+        self._latest_frame = None
+        self._read_error = None
+        self.actual_fps = 0.0
 
     def open(self):
         try:
@@ -122,38 +131,223 @@ class OpenCVCamera(_Base):
             self.autofocus_enabled = False
         want_w = self.width if self.width is not None else DEFAULT_WIDTH
         want_h = self.height if self.height is not None else DEFAULT_HEIGHT
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, want_w)
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, want_h)
+        try:
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH, want_w)
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT, want_h)
+        except cv2.error:
+            pass
+        try:
+            if not cap.set(cv2.CAP_PROP_FPS, TARGET_FPS):
+                cap.set(cv2.CAP_PROP_FPS, 30)
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            self.actual_fps = float(cap.get(cv2.CAP_PROP_FPS) or 0)
+        except cv2.error:
+            self.actual_fps = 0.0
 
         self._cv2 = cv2
         self._cap = cap
+        self._stop_event.clear()
+        self._capture_thread = threading.Thread(
+            target=self._capture_frames,
+            name=f"HarvestHand-camera-{self.device}",
+            daemon=True,
+        )
+        self._capture_thread.start()
         return self
+
+    def _capture_frames(self):
+        capture = self._cap
+        while not self._stop_event.is_set():
+            try:
+                ok, frame = capture.read()
+            except self._cv2.error as exc:
+                with self._frame_lock:
+                    self._latest_frame = None
+                    self._read_error = str(exc)
+                return
+            if not ok or frame is None:
+                with self._frame_lock:
+                    self._latest_frame = None
+                self._stop_event.wait(0.01)
+                continue
+            with self._frame_lock:
+                self._latest_frame = frame
 
     def read(self):
         """Grab one frame as a pygame.Surface, or None."""
         if self._cap is None:
             return None
+        with self._frame_lock:
+            frame = self._latest_frame
+            error = self._read_error
+        if error:
+            raise CameraError(
+                f"camera {self.device} failed while reading a frame: {error}"
+            )
+        if frame is None:
+            return None
         try:
-            ok, frame = self._cap.read()
-            if not ok or frame is None:
-                return None
-
-            rgb = self._cv2.cvtColor(frame, self._cv2.COLOR_BGR2RGB)
-            h, w = rgb.shape[:2]
-            self.resolution = (w, h)
-            return pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB")
+            surface = _frame_to_surface(self._cv2, frame)
         except self._cv2.error as exc:
-            raise CameraError(f"camera {self.device} failed while reading a frame: {exc}") from exc
+            raise CameraError(
+                f"camera {self.device} failed while converting a frame: {exc}"
+            ) from exc
+        self.resolution = surface.get_size()
+        return surface
 
     def release(self):
+        self._stop_event.set()
         if self._cap is not None:
             self._cap.release()
             self._cap = None
+        if self._capture_thread is not None:
+            self._capture_thread.join(timeout=1.0)
+            self._capture_thread = None
+        with self._frame_lock:
+            self._latest_frame = None
+            self._read_error = None
         self.resolution = None
 
     @property
     def is_open(self):
         return self._cap is not None
+
+
+class RaspberryPiCamera(_Base):
+    """Capture a CSI camera through Raspberry Pi's supported Picamera2 stack."""
+
+    backend = "picamera2"
+
+    def __init__(self, device=0, width=None, height=None):
+        self.device = device
+        self.width = width or DEFAULT_WIDTH
+        self.height = height or DEFAULT_HEIGHT
+        self._camera = None
+        self._cv2 = None
+        self._stop_event = threading.Event()
+        self._frame_lock = threading.Lock()
+        self._capture_thread = None
+        self._latest_frame = None
+        self._read_error = None
+        self.resolution = None
+        self.actual_fps = float(TARGET_FPS)
+
+    def open(self):
+        system_packages = "/usr/lib/python3/dist-packages"
+        if system_packages not in sys.path:
+            sys.path.append(system_packages)
+        try:
+            from picamera2 import Picamera2
+            import cv2
+        except (ImportError, OSError, RuntimeError) as exc:
+            raise CameraError("Picamera2 is not installed on this Raspberry Pi.") from exc
+
+        camera = None
+        try:
+            camera = Picamera2(camera_num=self.device)
+            configuration = camera.create_video_configuration(
+                main={"size": (self.width, self.height), "format": "BGR888"},
+                controls={"FrameRate": TARGET_FPS},
+                buffer_count=2,
+            )
+            camera.configure(configuration)
+            camera.start()
+        except (OSError, RuntimeError, ValueError, IndexError):
+            if camera is not None:
+                camera.close()
+                camera = None
+            try:
+                camera = Picamera2(camera_num=self.device)
+                configuration = camera.create_video_configuration(
+                    main={"size": (self.width, self.height), "format": "BGR888"},
+                    controls={"FrameRate": 30},
+                    buffer_count=2,
+                )
+                camera.configure(configuration)
+                camera.start()
+                self.actual_fps = 30.0
+            except (OSError, RuntimeError, ValueError, IndexError) as exc:
+                if camera is not None:
+                    camera.close()
+                raise CameraError(
+                    f"could not start Raspberry Pi camera {self.device}: {exc}"
+                ) from exc
+
+        self._camera = camera
+        self._cv2 = cv2
+        self._stop_event.clear()
+        self._capture_thread = threading.Thread(
+            target=self._capture_frames,
+            name=f"HarvestHand-picamera-{self.device}",
+            daemon=True,
+        )
+        self._capture_thread.start()
+        return self
+
+    def _capture_frames(self):
+        camera = self._camera
+        while not self._stop_event.is_set():
+            try:
+                frame = camera.capture_array("main")
+            except (OSError, RuntimeError) as exc:
+                with self._frame_lock:
+                    self._latest_frame = None
+                    self._read_error = str(exc)
+                return
+            with self._frame_lock:
+                self._latest_frame = frame
+
+    def read(self):
+        if self._camera is None:
+            return None
+        with self._frame_lock:
+            frame = self._latest_frame
+            error = self._read_error
+        if error:
+            raise CameraError(
+                f"Raspberry Pi camera {self.device} failed while reading a frame: {error}"
+            )
+        if frame is None:
+            return None
+        try:
+            surface = _frame_to_surface(self._cv2, frame)
+        except self._cv2.error as exc:
+            raise CameraError(
+                f"Raspberry Pi camera {self.device} failed while converting a frame: {exc}"
+            ) from exc
+        self.resolution = surface.get_size()
+        return surface
+
+    def release(self):
+        self._stop_event.set()
+        camera = self._camera
+        self._camera = None
+        try:
+            if camera is not None:
+                try:
+                    camera.stop()
+                finally:
+                    camera.close()
+        finally:
+            if self._capture_thread is not None:
+                self._capture_thread.join(timeout=1.0)
+                self._capture_thread = None
+            with self._frame_lock:
+                self._latest_frame = None
+                self._read_error = None
+            self.resolution = None
+
+    @property
+    def is_open(self):
+        return self._camera is not None
+
+
+def _frame_to_surface(cv2, frame):
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    height, width = rgb.shape[:2]
+    return pygame.image.frombuffer(
+        rgb.tobytes(), (width, height), "RGB"
+    ).copy()
 
 
 
@@ -249,8 +443,9 @@ def open_camera(kind="auto", device=0, path=None, loop=True,
     focus:        optional manual focus value; disables autofocus (see
                   OpenCVCamera).
 
-    Auto prefers a real OpenCV camera and falls back to a null
-    source, so a missing camera never crashes the game.
+    Auto prefers a Raspberry Pi CSI camera when Picamera2 is
+    available, then scans OpenCV devices before falling back to
+    a null source, so a missing camera never crashes the game.
     """
     if kind == "null":
         return NullCamera().open()
@@ -263,9 +458,18 @@ def open_camera(kind="auto", device=0, path=None, loop=True,
     if kind != "auto":
         raise CameraError(f"unknown camera kind: {kind}")
 
-    try:
-        return OpenCVCamera(device, width, height, focus).open()
-    except CameraError as exc:
-        print(f"[cardscan] no live camera "
-              f"({str(exc.args[0]).splitlines()[0]}); continuing without one")
-        return NullCamera().open()
+    if sys.platform.startswith("linux"):
+        try:
+            return RaspberryPiCamera(device, width, height).open()
+        except CameraError:
+            pass
+
+    candidates = [device] + [index for index in range(10) if index != device]
+    for candidate in candidates:
+        try:
+            return OpenCVCamera(candidate, width, height, focus).open()
+        except CameraError:
+            continue
+
+    print("[cardscan] no live camera found; continuing without one")
+    return NullCamera().open()

@@ -108,11 +108,14 @@ def _start_scan(expected_card=None):
         return
     settings = player_data.get_settings()
     try:
-        _scanner.open_camera(
-            kind="opencv",
+        camera_source = _scanner.open_camera(
+            kind="auto",
             device=settings["camera_device"],
         )
+        if camera_source.backend == "null":
+            raise CameraError("No compatible camera was found.")
     except CameraError as exc:
+        _scanner.cancel()
         _error = str(exc)
         _status = "Camera unavailable. Check focus and connection, then retry."
         _retry_enabled = True

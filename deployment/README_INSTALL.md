@@ -77,10 +77,16 @@ OpenCV and SDL's ALSA, PipeWire, PulseAudio, Wayland, EGL/GL, DRM/GBM, and X11
 backends, and offers to install any missing packages with `apt`.
 
 The camera adapter requests 60 FPS and continuously captures in a background
-thread. Recognition continues to use the original full-resolution scanner
-frames and synchronous update path. The UI preview reads a separate frame
-downscaled to at most 640×360, caches the fitted surface, and refreshes it at a
-30 FPS target.
+thread. Recognition runs the original full-resolution scanner update loop in a
+separate worker, so expensive image processing does not block the Pygame draw
+loop. The UI preview reads the newest camera frame separately, downsizes it to
+at most 640×360, caches the fitted surface, and refreshes it at a 30 FPS target.
+Each captured frame has a monotonic sequence ID and timestamp; recognition
+processes each available ID at most once and uses the captured-frame interval
+for scanner timing. Camera and scanner diagnostics can be enabled with
+`HARVESTHAND_CAMERA_DIAGNOSTICS=1`; a summary of capture, recognition, and
+preview rates, processing times, and skipped frames is written to stderr every
+five seconds while scanning.
 
 The camera driver and selected resolution determine the actual capture rate;
 unsupported modes fall back to the device's negotiated rate. On Linux, camera

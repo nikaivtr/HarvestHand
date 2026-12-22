@@ -45,6 +45,7 @@ from cardscan.camera import (
     NullCamera,
 )
 from cardscan.scanner import CardScanner, ScanResult
+from cardscan.worker import CardScannerWorker
 from cardscan.targeted_verification import verify, get_threshold
 import cardscan.marker as marker
 
@@ -57,6 +58,6 @@ __all__ = [
     "CameraError", "open_camera", "OpenCVCamera", "RaspberryPiCamera",
     "FolderCamera",
     "NullCamera",
-    "CardScanner", "ScanResult", "verify", "get_threshold",
+    "CardScanner", "CardScannerWorker", "ScanResult", "verify", "get_threshold",
     "marker",
 ]

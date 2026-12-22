@@ -28,6 +28,7 @@
 import os
 import sys
 import threading
+import time
 
 import pygame
 
@@ -37,6 +38,7 @@ DEFAULT_HEIGHT = 720
 TARGET_FPS = 60
 PREVIEW_MAX_WIDTH = 640
 PREVIEW_MAX_HEIGHT = 360
+DIAGNOSTICS_ENV = "HARVESTHAND_CAMERA_DIAGNOSTICS"
 
 
 class CameraError(Exception):
@@ -67,15 +69,246 @@ class _Base:
         return False
 
 
+def diagnostics_enabled():
+    return os.environ.get(DIAGNOSTICS_ENV, "").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
+class _LiveCamera(_Base):
+    """Shared latest-frame state and metrics for physical camera backends."""
+
+    def _init_live_state(self, camera_label):
+        self._camera_label = camera_label
+        self._frame_lock = threading.Lock()
+        self._frame_condition = threading.Condition(self._frame_lock)
+        self._capture_lock = threading.Lock()
+        self._latest_frame = None
+        self._frame_sequence = 0
+        self._frame_timestamp = 0.0
+        self._last_read_sequence = 0
+        self._last_read_timestamp = 0.0
+        self._read_error = None
+        self._preview_surface = None
+        self._preview_buffer = None
+        self._preview_surface_sequence = -1
+        self._diagnostics_enabled = diagnostics_enabled()
+        self._capture_window_start = None
+        self._capture_window_frames = 0
+        self._measured_capture_fps = 0.0
+        self._preview_window_start = None
+        self._preview_window_requests = 0
+        self._preview_refresh_fps = 0.0
+        self._preview_conversion_count = 0
+        self._preview_conversion_seconds = 0.0
+        self._preview_cache_hits = 0
+
+    def _publish_frame(self, frame):
+        captured_at = time.monotonic()
+        with self._frame_condition:
+            self._latest_frame = frame
+            self._frame_sequence += 1
+            self._frame_timestamp = captured_at
+            self._read_error = None
+            if self._diagnostics_enabled:
+                self._record_capture_rate(captured_at)
+            self._frame_condition.notify_all()
+            return self._frame_sequence, captured_at
+
+    def _publish_empty_frame(self):
+        with self._frame_condition:
+            self._latest_frame = None
+            self._frame_condition.notify_all()
+
+    def _publish_error(self, error):
+        with self._frame_condition:
+            self._latest_frame = None
+            self._read_error = str(error)
+            self._frame_condition.notify_all()
+
+    def _clear_frame_state(self):
+        with self._frame_condition:
+            self._latest_frame = None
+            self._read_error = None
+            self._preview_surface = None
+            self._preview_buffer = None
+            self._preview_surface_sequence = -1
+            self._frame_condition.notify_all()
+
+    def _record_capture_rate(self, captured_at):
+        if self._capture_window_start is None:
+            self._capture_window_start = captured_at
+            self._capture_window_frames = 1
+            return
+        self._capture_window_frames += 1
+        elapsed = captured_at - self._capture_window_start
+        if elapsed >= 1.0:
+            self._measured_capture_fps = (
+                (self._capture_window_frames - 1) / elapsed
+            )
+            self._capture_window_start = captured_at
+            self._capture_window_frames = 1
+
+    def _record_preview_request(self, requested_at):
+        if self._preview_window_start is None:
+            self._preview_window_start = requested_at
+            self._preview_window_requests = 1
+            return
+        self._preview_window_requests += 1
+        elapsed = requested_at - self._preview_window_start
+        if elapsed >= 1.0:
+            self._preview_refresh_fps = (
+                (self._preview_window_requests - 1) / elapsed
+            )
+            self._preview_window_start = requested_at
+            self._preview_window_requests = 1
+
+    def _raise_read_error(self, error):
+        if error:
+            raise CameraError(
+                f"{self._camera_label} failed while reading a frame: {error}"
+            )
+
+    @property
+    def latest_frame_sequence(self):
+        with self._frame_lock:
+            return self._frame_sequence
+
+    @property
+    def latest_frame_timestamp(self):
+        with self._frame_lock:
+            return self._frame_timestamp
+
+    @property
+    def last_read_sequence(self):
+        with self._frame_lock:
+            return self._last_read_sequence
+
+    @property
+    def last_read_timestamp(self):
+        with self._frame_lock:
+            return self._last_read_timestamp
+
+    @property
+    def preview_sequence(self):
+        with self._frame_lock:
+            return self._preview_surface_sequence
+
+    def wait_for_new_frame(self, after_sequence, stop_event, timeout=0.1):
+        with self._frame_condition:
+            if self._read_error:
+                self._raise_read_error(self._read_error)
+            if (
+                self._frame_sequence <= after_sequence
+                and not stop_event.is_set()
+            ):
+                self._frame_condition.wait_for(
+                    lambda: (
+                        self._frame_sequence > after_sequence
+                        or self._read_error is not None
+                        or stop_event.is_set()
+                    ),
+                    timeout=max(0.0, timeout),
+                )
+            if self._read_error:
+                self._raise_read_error(self._read_error)
+            return (
+                self._frame_sequence > after_sequence
+                and not stop_event.is_set()
+            )
+
+    def read_versioned(self):
+        with self._frame_lock:
+            frame = self._latest_frame
+            sequence = self._frame_sequence
+            timestamp = self._frame_timestamp
+            error = self._read_error
+        self._raise_read_error(error)
+        if frame is None:
+            return None, sequence, timestamp
+        try:
+            surface = _frame_to_surface(self._cv2, frame)
+        except (self._cv2.error, pygame.error, TypeError, ValueError) as exc:
+            raise CameraError(
+                f"{self._camera_label} failed while converting a frame: {exc}"
+            ) from exc
+        with self._frame_lock:
+            self._last_read_sequence = sequence
+            self._last_read_timestamp = timestamp
+        self.resolution = surface.get_size()
+        return surface, sequence, timestamp
+
+    def read(self):
+        return self.read_versioned()[0]
+
+    def read_preview(self):
+        requested_at = time.monotonic()
+        with self._frame_lock:
+            if self._diagnostics_enabled:
+                self._record_preview_request(requested_at)
+            frame = self._latest_frame
+            sequence = self._frame_sequence
+            error = self._read_error
+            if (
+                frame is not None
+                and self._preview_surface_sequence == sequence
+            ):
+                if self._diagnostics_enabled:
+                    self._preview_cache_hits += 1
+                return self._preview_surface
+        self._raise_read_error(error)
+        if frame is None:
+            return None
+
+        started = time.monotonic()
+        try:
+            surface, pixel_buffer = _preview_frame_to_surface(
+                self._cv2, frame
+            )
+        except (self._cv2.error, pygame.error, TypeError, ValueError) as exc:
+            raise CameraError(
+                f"{self._camera_label} failed while converting a preview "
+                f"frame: {exc}"
+            ) from exc
+        elapsed = time.monotonic() - started
+
+        with self._frame_lock:
+            if self._diagnostics_enabled:
+                self._preview_conversion_count += 1
+                self._preview_conversion_seconds += elapsed
+            if sequence > self._preview_surface_sequence:
+                self._preview_surface = surface
+                self._preview_buffer = pixel_buffer
+                self._preview_surface_sequence = sequence
+            if self._preview_surface_sequence > sequence:
+                return self._preview_surface
+            return surface
+
+    def diagnostics_snapshot(self):
+        with self._frame_lock:
+            average_conversion = (
+                1000.0 * self._preview_conversion_seconds
+                / self._preview_conversion_count
+                if self._preview_conversion_count
+                else 0.0
+            )
+            return {
+                "capture_fps": self._measured_capture_fps,
+                "preview_fps": self._preview_refresh_fps,
+                "preview_conversion_ms_avg": average_conversion,
+                "preview_conversions": self._preview_conversion_count,
+                "preview_cache_hits": self._preview_cache_hits,
+            }
+
+
 # ── OpenCV ──────────────────────────────────────────────────
 
-class OpenCVCamera(_Base):
+class OpenCVCamera(_LiveCamera):
     """A live camera through OpenCV.
 
-    The frame is handed to pygame without any numpy work on our
-    side: cv2 gives a BGR buffer, we ask cv2 to convert it to RGB
-    and hand over the raw bytes, and pygame wraps them in a
-    Surface.
+    Capture publishes sequence-tagged BGR frames. Recognition reads a
+    full-resolution snapshot, while preview conversion is cached per
+    sequence and limited to the display dimensions.
     """
 
     backend = "opencv"
@@ -98,14 +331,14 @@ class OpenCVCamera(_Base):
         self.focus_locked = False
         self._cv2   = None
         self._cap   = None
+        self._init_live_state(f"camera {device}")
         self._stop_event = threading.Event()
-        self._frame_lock = threading.Lock()
         self._capture_thread = None
-        self._latest_frame = None
-        self._read_error = None
         self.actual_fps = 0.0
 
     def open(self):
+        if self._capture_thread is not None:
+            raise CameraError("camera is already open; release it before reopening")
         try:
             import cv2
         except ImportError as exc:
@@ -165,83 +398,44 @@ class OpenCVCamera(_Base):
 
     def _capture_frames(self):
         capture = self._cap
-        while not self._stop_event.is_set():
-            try:
-                ok, frame = capture.read()
-            except self._cv2.error as exc:
-                with self._frame_lock:
-                    self._latest_frame = None
-                    self._read_error = str(exc)
-                return
+        while True:
+            with self._capture_lock:
+                if self._stop_event.is_set():
+                    return
+                try:
+                    ok, frame = capture.read()
+                except self._cv2.error as exc:
+                    self._publish_error(exc)
+                    return
             if not ok or frame is None:
-                with self._frame_lock:
-                    self._latest_frame = None
+                self._publish_empty_frame()
                 self._stop_event.wait(0.01)
                 continue
-            with self._frame_lock:
-                self._latest_frame = frame
-
-    def read(self):
-        """Grab one frame as a pygame.Surface, or None."""
-        if self._cap is None:
-            return None
-        with self._frame_lock:
-            frame = self._latest_frame
-            error = self._read_error
-        if error:
-            raise CameraError(
-                f"camera {self.device} failed while reading a frame: {error}"
-            )
-        if frame is None:
-            return None
-        try:
-            surface = _frame_to_surface(self._cv2, frame)
-        except self._cv2.error as exc:
-            raise CameraError(
-                f"camera {self.device} failed while converting a frame: {exc}"
-            ) from exc
-        self.resolution = surface.get_size()
-        return surface
-
-    def read_preview(self):
-        """Return a downscaled frame for display without changing scanner input."""
-        if self._cap is None:
-            return None
-        with self._frame_lock:
-            frame = self._latest_frame
-            error = self._read_error
-        if error:
-            raise CameraError(
-                f"camera {self.device} failed while reading a preview frame: {error}"
-            )
-        if frame is None:
-            return None
-        try:
-            return _preview_frame_to_surface(self._cv2, frame)
-        except self._cv2.error as exc:
-            raise CameraError(
-                f"camera {self.device} failed while converting a preview frame: {exc}"
-            ) from exc
+            self._publish_frame(frame)
 
     def release(self):
         self._stop_event.set()
-        if self._cap is not None:
-            self._cap.release()
+        thread = self._capture_thread
+        if thread is not None:
+            thread.join(timeout=1.0)
+        with self._capture_lock:
+            capture = self._cap
             self._cap = None
-        if self._capture_thread is not None:
-            self._capture_thread.join(timeout=1.0)
+            if capture is not None:
+                capture.release()
+        if thread is not None:
+            thread.join()
             self._capture_thread = None
-        with self._frame_lock:
-            self._latest_frame = None
-            self._read_error = None
+        self._clear_frame_state()
         self.resolution = None
 
     @property
     def is_open(self):
-        return self._cap is not None
+        with self._capture_lock:
+            return self._cap is not None
 
 
-class RaspberryPiCamera(_Base):
+class RaspberryPiCamera(_LiveCamera):
     """Capture a CSI camera through Raspberry Pi's supported Picamera2 stack."""
 
     backend = "picamera2"
@@ -250,17 +444,19 @@ class RaspberryPiCamera(_Base):
         self.device = device
         self.width = width or DEFAULT_WIDTH
         self.height = height or DEFAULT_HEIGHT
+        self._init_live_state(f"Raspberry Pi camera {device}")
         self._camera = None
         self._cv2 = None
         self._stop_event = threading.Event()
-        self._frame_lock = threading.Lock()
         self._capture_thread = None
-        self._latest_frame = None
-        self._read_error = None
         self.resolution = None
         self.actual_fps = float(TARGET_FPS)
 
     def open(self):
+        if self._capture_thread is not None:
+            raise CameraError(
+                "Raspberry Pi camera is already open; release it before reopening"
+            )
         system_packages = "/usr/lib/python3/dist-packages"
         if system_packages not in sys.path:
             sys.path.append(system_packages)
@@ -314,89 +510,49 @@ class RaspberryPiCamera(_Base):
 
     def _capture_frames(self):
         camera = self._camera
-        while not self._stop_event.is_set():
-            try:
-                frame = camera.capture_array("main")
-            except (OSError, RuntimeError) as exc:
-                with self._frame_lock:
-                    self._latest_frame = None
-                    self._read_error = str(exc)
-                return
-            with self._frame_lock:
-                self._latest_frame = frame
-
-    def read(self):
-        if self._camera is None:
-            return None
-        with self._frame_lock:
-            frame = self._latest_frame
-            error = self._read_error
-        if error:
-            raise CameraError(
-                f"Raspberry Pi camera {self.device} failed while reading a frame: {error}"
-            )
-        if frame is None:
-            return None
-        try:
-            surface = _frame_to_surface(self._cv2, frame)
-        except self._cv2.error as exc:
-            raise CameraError(
-                f"Raspberry Pi camera {self.device} failed while converting a frame: {exc}"
-            ) from exc
-        self.resolution = surface.get_size()
-        return surface
-
-    def read_preview(self):
-        if self._camera is None:
-            return None
-        with self._frame_lock:
-            frame = self._latest_frame
-            error = self._read_error
-        if error:
-            raise CameraError(
-                f"Raspberry Pi camera {self.device} failed while reading a preview "
-                f"frame: {error}"
-            )
-        if frame is None:
-            return None
-        try:
-            return _preview_frame_to_surface(self._cv2, frame)
-        except self._cv2.error as exc:
-            raise CameraError(
-                f"Raspberry Pi camera {self.device} failed while converting a "
-                f"preview frame: {exc}"
-            ) from exc
+        while True:
+            with self._capture_lock:
+                if self._stop_event.is_set():
+                    return
+                try:
+                    frame = camera.capture_array("main")
+                except (OSError, RuntimeError) as exc:
+                    self._publish_error(exc)
+                    return
+            self._publish_frame(frame)
 
     def release(self):
         self._stop_event.set()
-        camera = self._camera
-        self._camera = None
-        try:
+        thread = self._capture_thread
+        if thread is not None:
+            thread.join(timeout=1.0)
+        with self._capture_lock:
+            camera = self._camera
+            self._camera = None
             if camera is not None:
                 try:
                     camera.stop()
                 finally:
                     camera.close()
+        if thread is not None:
+            thread.join()
+            self._capture_thread = None
+        try:
+            self._clear_frame_state()
         finally:
-            if self._capture_thread is not None:
-                self._capture_thread.join(timeout=1.0)
-                self._capture_thread = None
-            with self._frame_lock:
-                self._latest_frame = None
-                self._read_error = None
             self.resolution = None
 
     @property
     def is_open(self):
-        return self._camera is not None
+        with self._capture_lock:
+            return self._camera is not None
 
 
 def _frame_to_surface(cv2, frame):
     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
     height, width = rgb.shape[:2]
-    return pygame.image.frombuffer(
-        rgb.tobytes(), (width, height), "RGB"
-    ).copy()
+    surface, _ = _surface_from_rgb(rgb, width, height, copy=True)
+    return surface
 
 
 def _preview_frame_to_surface(cv2, frame):
@@ -409,7 +565,21 @@ def _preview_frame_to_surface(cv2, frame):
     if scale < 1.0:
         size = (max(1, round(width * scale)), max(1, round(height * scale)))
         frame = cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
-    return _frame_to_surface(cv2, frame)
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+    height, width = rgb.shape[:2]
+    return _surface_from_rgb(rgb, width, height, copy=False)
+
+
+def _surface_from_rgb(rgb, width, height, copy):
+    try:
+        surface = pygame.image.frombuffer(rgb, (width, height), "RGB")
+        backing = rgb
+    except (TypeError, ValueError, pygame.error):
+        backing = rgb.tobytes()
+        surface = pygame.image.frombuffer(backing, (width, height), "RGB")
+    if copy:
+        return surface.copy(), None
+    return surface, backing
 
 
 
